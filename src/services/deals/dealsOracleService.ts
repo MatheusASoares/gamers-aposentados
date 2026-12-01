@@ -105,7 +105,8 @@ export class DealsOracleService {
                     "elden ring",
                 ]),
                 notInterestedTitles: [] as string[],
-                tasteSummary: "Aventureiro veterano com paixão por RPGs, Indies aclamados e Metroidvanias.",
+                tasteSummary:
+                    "Aventureiro veterano com paixão por RPGs, Indies aclamados e Metroidvanias.",
             };
         }
 
@@ -132,7 +133,9 @@ export class DealsOracleService {
             let dismissedTitles: string[] = [];
             let notInterestedTitles: string[] = [];
             try {
-                const dismissedRows = await prisma.$queryRaw<Array<{ game_title: string; reason: string | null }>>`
+                const dismissedRows = await prisma.$queryRaw<
+                    Array<{ game_title: string; reason: string | null }>
+                >`
                     SELECT game_title, reason FROM user_dismissed_deals WHERE user_id = ${userId}
                 `;
                 for (const r of dismissedRows) {
@@ -157,7 +160,10 @@ export class DealsOracleService {
                 `;
                 ownedTitles = ownedRows.map((o) => o.title.trim());
             } catch (ownedErr) {
-                console.warn("[DealsOracleService] Failed to load owned deals for taste profile:", ownedErr);
+                console.warn(
+                    "[DealsOracleService] Failed to load owned deals for taste profile:",
+                    ownedErr,
+                );
                 ownedTitles = [];
             }
 
@@ -174,7 +180,11 @@ export class DealsOracleService {
 
             if (user?.favoriteGames) {
                 for (const g of user.favoriteGames) {
-                    if (!favorites.some((f) => f.toLowerCase().trim() === g.title.toLowerCase().trim())) {
+                    if (
+                        !favorites.some(
+                            (f) => f.toLowerCase().trim() === g.title.toLowerCase().trim(),
+                        )
+                    ) {
                         favorites.push(g.title);
                     }
                     excludedTitles.add(g.title.toLowerCase().trim());
@@ -216,9 +226,10 @@ export class DealsOracleService {
                 );
             }
 
-            const tasteSummary = notInterestedTitles.length > 0
-                ? `Perfil calibrado com base em ${favorites.length} jogos curtidos e ${notInterestedTitles.length} ${notInterestedTitles.length === 1 ? "preferência negativa aprendida" : "preferências negativas aprendidas"}.`
-                : `Perfil calibrado com base em ${favorites.length} jogos curtidos e histórico de jogatina.`;
+            const tasteSummary =
+                notInterestedTitles.length > 0
+                    ? `Perfil calibrado com base em ${favorites.length} jogos curtidos e ${notInterestedTitles.length} ${notInterestedTitles.length === 1 ? "preferência negativa aprendida" : "preferências negativas aprendidas"}.`
+                    : `Perfil calibrado com base em ${favorites.length} jogos curtidos e histórico de jogatina.`;
 
             return {
                 favorites: favorites.slice(0, 8),
@@ -251,7 +262,9 @@ export class DealsOracleService {
     ): Promise<RawOracleItem[]> {
         const apiKey = process.env.GEMINI_API_KEY;
         if (!apiKey) {
-            console.warn("[DealsOracleService] GEMINI_API_KEY not found, using fallback portfolio.");
+            console.warn(
+                "[DealsOracleService] GEMINI_API_KEY not found, using fallback portfolio.",
+            );
             return FALLBACK_ORACLE_ITEMS.slice(0, count);
         }
 
@@ -276,11 +289,11 @@ PERFIL DO JOGADOR:
 - Jogos que ele ama, possui na biblioteca ou deu nota alta (REFERÊNCIAS DE GOSTO PARA VOCÊ SE INSPIRAR): ${favoritesFormatted}
 - JOGOS QUE ELE JÁ TEM NA BIBLIOTECA, JÁ JOGOU, FAVORITOU OU DESCARTOU (ESTRITAMENTE PROIBIDO SUGERIR): ${excludedListFormatted}
 ${onScreenFormatted ? `- JOGOS QUE JÁ ESTÃO SENDO EXIBIDOS NA TELA (NÃO REPETIR NESTA RODADA): ${onScreenFormatted}\n` : ""}${
-    notInterestedFormatted
-        ? `- RETROALIMENTAÇÃO NEGATIVA / APRENDIZADO DE AVERSÃO (O USUÁRIO MARCOU "NÃO TENHO INTERESSE"): ${notInterestedFormatted}
+            notInterestedFormatted
+                ? `- RETROALIMENTAÇÃO NEGATIVA / APRENDIZADO DE AVERSÃO (O USUÁRIO MARCOU "NÃO TENHO INTERESSE"): ${notInterestedFormatted}
   [DIRETRIZ CRÍTICA DE APRENDIZADO]: Analise os temas, gêneros, mecânicas, ritmo de jogo ou estilo visual desses títulos rejeitados e EVITE sugerir outros jogos similares ou da mesma fórmula. Dê preferência a abordagens que contrastem com essas aversões e converjam com os favoritos.\n`
-        : ""
-}
+                : ""
+        }
 SESSÃO DE GARIMPO #${randomSeed}:
 Explore recomendações diversificadas, criativas e autênticas. Não traga sempre os mesmos títulos óbvios; varie entre clássicos cultuados, indie hits e joias escondidas.
 
@@ -360,7 +373,10 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
                 rate = currencyData.rate;
             }
         } catch (e) {
-            console.warn("[DealsOracleService] Failed to fetch live currency rate, using fallback 5.85:", e);
+            console.warn(
+                "[DealsOracleService] Failed to fetch live currency rate, using fallback 5.85:",
+                e,
+            );
         }
 
         const enriched = await Promise.all(
@@ -427,23 +443,42 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
 
                             const diffUsd = Number((priceUsInUsd - priceBrInUsd).toFixed(2));
 
-                            if (Math.abs(diffUsd) < 0.05 || (priceUsInUsd === 0 && priceBrInBrl === 0)) {
+                            if (
+                                Math.abs(diffUsd) < 0.05 ||
+                                (priceUsInUsd === 0 && priceBrInBrl === 0)
+                            ) {
                                 winningRegion = "EQUAL";
                                 savingsPercent = 0;
                                 absoluteSavingsBRL = 0;
                             } else if (priceBrInUsd < priceUsInUsd) {
                                 winningRegion = "BR";
-                                absoluteSavingsBRL = Number((priceUsInBrl - priceBrInBrl).toFixed(2));
+                                absoluteSavingsBRL = Number(
+                                    (priceUsInBrl - priceBrInBrl).toFixed(2),
+                                );
                                 savingsPercent =
                                     priceUsInUsd > 0
-                                        ? Math.min(100, Math.round(((priceUsInUsd - priceBrInUsd) / priceUsInUsd) * 100))
+                                        ? Math.min(
+                                              100,
+                                              Math.round(
+                                                  ((priceUsInUsd - priceBrInUsd) / priceUsInUsd) *
+                                                      100,
+                                              ),
+                                          )
                                         : 0;
                             } else {
                                 winningRegion = "US";
-                                absoluteSavingsBRL = Number((priceBrInBrl - priceUsInBrl).toFixed(2));
+                                absoluteSavingsBRL = Number(
+                                    (priceBrInBrl - priceUsInBrl).toFixed(2),
+                                );
                                 savingsPercent =
                                     priceBrInUsd > 0
-                                        ? Math.min(100, Math.round(((priceBrInUsd - priceUsInUsd) / priceBrInUsd) * 100))
+                                        ? Math.min(
+                                              100,
+                                              Math.round(
+                                                  ((priceBrInUsd - priceUsInUsd) / priceBrInUsd) *
+                                                      100,
+                                              ),
+                                          )
                                         : 0;
                             }
                         }
@@ -512,7 +547,10 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
                 rate = currencyData.rate;
             }
         } catch (e) {
-            console.warn("[DealsOracleService] Failed to fetch currency rate for price refresh, using fallback:", e);
+            console.warn(
+                "[DealsOracleService] Failed to fetch currency rate for price refresh, using fallback:",
+                e,
+            );
         }
 
         const nowIso = new Date().toISOString();
@@ -545,15 +583,24 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
                     ]);
 
                     const priceBR = priceObjBR?.currentPrice ?? item.priceBR;
-                    const regularPriceBR = priceObjBR?.regularPrice ?? item.regularPriceBR ?? priceBR;
+                    const regularPriceBR =
+                        priceObjBR?.regularPrice ?? item.regularPriceBR ?? priceBR;
                     const priceUS = priceObjUS?.currentPrice ?? item.priceUS;
-                    const regularPriceUS = priceObjUS?.regularPrice ?? item.regularPriceUS ?? priceUS;
-                    let discountPercent = priceObjBR?.discountPercent || priceObjUS?.discountPercent || 0;
+                    const regularPriceUS =
+                        priceObjUS?.regularPrice ?? item.regularPriceUS ?? priceUS;
+                    let discountPercent =
+                        priceObjBR?.discountPercent || priceObjUS?.discountPercent || 0;
 
                     if (!discountPercent || discountPercent <= 0) {
                         discountPercent = 0;
-                        if (priceBR !== undefined && regularPriceBR !== undefined && regularPriceBR > priceBR) {
-                            discountPercent = Math.round(((regularPriceBR - priceBR) / regularPriceBR) * 100);
+                        if (
+                            priceBR !== undefined &&
+                            regularPriceBR !== undefined &&
+                            regularPriceBR > priceBR
+                        ) {
+                            discountPercent = Math.round(
+                                ((regularPriceBR - priceBR) / regularPriceBR) * 100,
+                            );
                         }
                     }
 
@@ -569,7 +616,10 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
 
                         const diffUsd = Number((priceUsInUsd - priceBrInUsd).toFixed(2));
 
-                        if (Math.abs(diffUsd) < 0.05 || (priceUsInUsd === 0 && priceBrInBrl === 0)) {
+                        if (
+                            Math.abs(diffUsd) < 0.05 ||
+                            (priceUsInUsd === 0 && priceBrInBrl === 0)
+                        ) {
                             winningRegion = "EQUAL";
                             savingsPercent = 0;
                             absoluteSavingsBRL = 0;
@@ -578,15 +628,25 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
                             absoluteSavingsBRL = Number((priceUsInBrl - priceBrInBrl).toFixed(2));
                             savingsPercent =
                                 priceUsInUsd > 0
-                                ? Math.min(100, Math.round(((priceUsInUsd - priceBrInUsd) / priceUsInUsd) * 100))
-                                : 0;
+                                    ? Math.min(
+                                          100,
+                                          Math.round(
+                                              ((priceUsInUsd - priceBrInUsd) / priceUsInUsd) * 100,
+                                          ),
+                                      )
+                                    : 0;
                         } else {
                             winningRegion = "US";
                             absoluteSavingsBRL = Number((priceBrInBrl - priceUsInBrl).toFixed(2));
                             savingsPercent =
                                 priceBrInUsd > 0
-                                ? Math.min(100, Math.round(((priceBrInUsd - priceUsInUsd) / priceBrInUsd) * 100))
-                                : 0;
+                                    ? Math.min(
+                                          100,
+                                          Math.round(
+                                              ((priceBrInUsd - priceUsInUsd) / priceBrInUsd) * 100,
+                                          ),
+                                      )
+                                    : 0;
                         }
                     }
 
@@ -608,7 +668,10 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
                         priceCheckedAt: nowIso,
                     };
                 } catch (err) {
-                    console.warn(`[DealsOracleService] Failed to refresh prices for ${item.title}:`, err);
+                    console.warn(
+                        `[DealsOracleService] Failed to refresh prices for ${item.title}:`,
+                        err,
+                    );
                     return {
                         ...item,
                         priceCheckedAt: nowIso,
@@ -683,11 +746,13 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
         // 2. Verificar persistência permanente no PostgreSQL (se não for forceRefresh com IA)
         if (!forceRefresh && userId) {
             try {
-                const savedRows = await prisma.$queryRaw<Array<{
-                    recommendations: any;
-                    taste_summary: string | null;
-                    generated_at: Date;
-                }>>`
+                const savedRows = await prisma.$queryRaw<
+                    Array<{
+                        recommendations: OracleGameRecommendation[] | string;
+                        taste_summary: string | null;
+                        generated_at: Date;
+                    }>
+                >`
                     SELECT recommendations, taste_summary, generated_at
                     FROM user_oracle_recommendations
                     WHERE user_id = ${userId}
@@ -696,7 +761,7 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
                     const row = savedRows[0];
                     let recs: OracleGameRecommendation[] =
                         typeof row.recommendations === "string"
-                            ? JSON.parse(row.recommendations)
+                            ? (JSON.parse(row.recommendations) as OracleGameRecommendation[])
                             : row.recommendations;
 
                     if (Array.isArray(recs) && recs.length > 0) {
@@ -719,7 +784,10 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
                                     WHERE user_id = ${userId}
                                 `;
                             } catch (refreshErr) {
-                                console.warn("[DealsOracleService] Error refreshing prices from Steam:", refreshErr);
+                                console.warn(
+                                    "[DealsOracleService] Error refreshing prices from Steam:",
+                                    refreshErr,
+                                );
                             }
                         }
 
@@ -757,7 +825,10 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
                     }
                 }
             } catch (dbErr) {
-                console.warn("[DealsOracleService] Failed reading saved recommendations from DB:", dbErr);
+                console.warn(
+                    "[DealsOracleService] Failed reading saved recommendations from DB:",
+                    dbErr,
+                );
             }
         }
 
@@ -801,13 +872,17 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
                 );
             } else if (userId) {
                 try {
-                    const savedRows = await prisma.$queryRaw<Array<{ recommendations: any }>>`
+                    const savedRows = await prisma.$queryRaw<
+                        Array<{ recommendations: OracleGameRecommendation[] | string }>
+                    >`
                         SELECT recommendations FROM user_oracle_recommendations WHERE user_id = ${userId}
                     `;
                     if (savedRows && savedRows.length > 0) {
                         const recs =
                             typeof savedRows[0].recommendations === "string"
-                                ? JSON.parse(savedRows[0].recommendations)
+                                ? (JSON.parse(
+                                      savedRows[0].recommendations,
+                                  ) as OracleGameRecommendation[])
                                 : savedRows[0].recommendations;
                         if (Array.isArray(recs)) {
                             currentSurviving = recs.filter(
@@ -822,7 +897,8 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
             // Atualizar os preços dos jogos sobreviventes para garantir cotações novas
             if (currentSurviving.length > 0) {
                 try {
-                    currentSurviving = await DealsOracleService.refreshRecommendationsPrices(currentSurviving);
+                    currentSurviving =
+                        await DealsOracleService.refreshRecommendationsPrices(currentSurviving);
                 } catch {}
             }
         }
@@ -854,7 +930,8 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
             recommendations = [...currentSurviving, ...filteredNew].slice(0, 10);
         } else {
             // Caso 2: Tela cheia (10 jogos) atualizando para nova safra, ou primeira consulta do usuário
-            const currentTitles = currentSurviving.length >= 10 ? currentSurviving.map((s) => s.title) : [];
+            const currentTitles =
+                currentSurviving.length >= 10 ? currentSurviving.map((s) => s.title) : [];
 
             const rawItems = await DealsOracleService.queryGeminiForRecommendations(
                 favorites,
@@ -909,7 +986,10 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
                         generated_at = NOW()
                 `;
             } catch (dbSaveErr) {
-                console.warn("[DealsOracleService] Failed saving recommendations to DB:", dbSaveErr);
+                console.warn(
+                    "[DealsOracleService] Failed saving recommendations to DB:",
+                    dbSaveErr,
+                );
             }
         }
 
@@ -941,17 +1021,22 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
             }
 
             try {
-                const savedRows = await prisma.$queryRaw<Array<{ recommendations: any }>>`
+                const savedRows = await prisma.$queryRaw<
+                    Array<{ recommendations: OracleGameRecommendation[] | string }>
+                >`
                     SELECT recommendations FROM user_oracle_recommendations WHERE user_id = ${userId}
                 `;
                 if (savedRows && savedRows.length > 0) {
                     const recs =
                         typeof savedRows[0].recommendations === "string"
-                            ? JSON.parse(savedRows[0].recommendations)
+                            ? (JSON.parse(
+                                  savedRows[0].recommendations,
+                              ) as OracleGameRecommendation[])
                             : savedRows[0].recommendations;
                     if (Array.isArray(recs)) {
                         const updatedRecs = recs.filter(
-                            (r: OracleGameRecommendation) => r.title.toLowerCase().trim() !== normalizedTitle,
+                            (r: OracleGameRecommendation) =>
+                                r.title.toLowerCase().trim() !== normalizedTitle,
                         );
                         const updatedJson = JSON.stringify(updatedRecs);
                         await prisma.$executeRaw`
@@ -962,7 +1047,10 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
                     }
                 }
             } catch (recErr) {
-                console.warn("[DealsOracleService] Failed to remove dismissed deal from user_oracle_recommendations:", recErr);
+                console.warn(
+                    "[DealsOracleService] Failed to remove dismissed deal from user_oracle_recommendations:",
+                    recErr,
+                );
             }
         }
 

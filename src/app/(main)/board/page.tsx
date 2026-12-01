@@ -16,7 +16,9 @@ export default async function ContractsPage() {
     const userId = session.user.id;
     const userEmail = session.user.email || "";
     const activeGuild = await getActiveGuild();
-    const isPlayer = isRandomizerPlayer(userEmail) || (activeGuild?.members.some((m) => m.userId === userId) ?? false);
+    const isFounderPlayer = isRandomizerPlayer(userEmail);
+    const isPlayer = isFounderPlayer || (activeGuild?.members.some((m) => m.userId === userId) ?? false);
+    const canClearContracts = isFounderPlayer;
 
     // 1. Buscar se o usuário logado possui uma quest ativa (status === "ACTIVE") na categoria (ex: retomada de quest dropada)
     const [userActiveMainProgress, userActiveSideProgress] = await Promise.all([
@@ -90,6 +92,7 @@ export default async function ContractsPage() {
     return (
         <NoticeBoardMuralClient
             isPlayer={isPlayer}
+            canClearContracts={canClearContracts}
             currentUserId={userId}
             mainGame={activeMainGame}
             sideGame={activeSideGame}

@@ -166,21 +166,23 @@
 
 ---
 
-### 3.2 Dependências Omitidas em React Hooks
+### 3.2 [RESOLVIDO] Dependências Omitidas em React Hooks
 * **Arquivo:** [`src/components/contracts/NoticeBoardMuralClient.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/contracts/NoticeBoardMuralClient.tsx#L126)
-* **Severidade:** 🟢 **Baixa (Estabilidade)**
-* **Descrição:**  
-  O hook `useEffect` na linha 126 omite as referências de drag-and-drop (`mainLaneDrag.ref` e `sideLaneDrag.ref`), o que pode causar perda de listeners ao alternar telas ou redimensionar viewports.
+* **Status:** ✅ **Resolvido e Validado via ESLint / Testes**
+* **Solução:**
+  - Adicionadas as referências estáveis de drag-and-drop (`mainLaneDrag.ref` e `sideLaneDrag.ref`) ao array de dependências do `useEffect` de auto-centralização.
+  - Limpeza de código morto e variáveis não utilizadas (`activeContract`, `nextContract`, `mobileTargetContract`).
 
 ---
 
 ## 🧹 4. Qualidade de Código & Tipagem TypeScript (Code Quality)
 
-### 4.1 Uso Recorrente do Tipo `any` em Serviços Críticos
-* **Arquivo:** [`src/services/deals/dealsOracleService.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/dealsOracleService.ts#L687) (Linhas 687, 804, 944)
-* **Severidade:** 🟢 **Baixa (Tipagem)**
-* **Descrição:**  
-  O motor de inteligência e recomendação do Oráculo de Deals possui 3 pontos utilizando explicitamente `any` para manipular respostas de preços e metadados de lojas da ITAD/Steam.
+### 4.1 [RESOLVIDO] Uso Recorrente do Tipo `any` em Serviços Críticos
+* **Arquivo:** [`src/services/deals/dealsOracleService.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/dealsOracleService.ts) (Linhas 687, 804, 944)
+* **Status:** ✅ **Resolvido e Validado via TypeScript Compiler / ESLint / Testes**
+* **Solução:**
+  - Substituído `recommendations: any` por `recommendations: OracleGameRecommendation[] | string` em todas as queries raw (`$queryRaw`) do PostgreSQL.
+  - Eliminação de todos os alertas `@typescript-eslint/no-explicit-any` no serviço.
 
 ---
 

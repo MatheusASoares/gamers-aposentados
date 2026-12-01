@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { CampaignContract, CampaignContractProgress, Game } from "@prisma/client";
 import { Scroll, Lock, CheckCircle2, Swords, Loader2, Compass, RotateCcw, Sparkles, Zap } from "lucide-react";
 import { generateNoticeBoardAction, generateManualNoticeBoardAction, completeContractAction, uncompleteContractAction, clearNoticeBoardAction } from "@/app/lib/notice-board-actions";
+import { calculateCampaignProgressPercentage } from "@/lib/notice-board-utils";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ThemedProgressBar } from "@/components/ui/themed-progress-bar";
@@ -64,6 +65,7 @@ interface ContractWithProgress extends CampaignContract {
 
 interface NoticeBoardMuralClientProps {
     isPlayer: boolean;
+    canClearContracts?: boolean;
     currentUserId?: string;
     mainGame: Game | null;
     sideGame: Game | null;
@@ -73,6 +75,7 @@ interface NoticeBoardMuralClientProps {
 
 export function NoticeBoardMuralClient({
     isPlayer,
+    canClearContracts = false,
     currentUserId,
     mainGame,
     sideGame,
@@ -123,7 +126,7 @@ export function NoticeBoardMuralClient({
         }, 300);
 
         return () => clearTimeout(timeout);
-    }, [mainContracts, sideContracts]);
+    }, [mainContracts, sideContracts, mainLaneDrag.ref, sideLaneDrag.ref]);
 
     const handleGenerateBoard = (gameId: string) => {
         setTargetGameId(gameId);
@@ -225,17 +228,7 @@ export function NoticeBoardMuralClient({
         const hasContracts = contracts.length > 0;
         const completedContractsCount = contracts.filter((c) => getUserProgress(c)?.status === "COMPLETED").length;
         const totalContractsCount = contracts.length;
-        const totalCampaignPercentage = contracts.reduce((acc, c) => {
-            const p = getUserProgress(c);
-            return p?.status === "COMPLETED" ? acc + (c.progress_percentage || 0) : acc;
-        }, 0);
-
-        // Mobile UX Optimization: find the current single relevant contract to show on small screens
-        const activeContract = contracts.find((c) => getUserProgress(c)?.status === "AVAILABLE");
-        const nextContract =
-            activeContract || contracts.find((c) => getUserProgress(c)?.status === "LOCKED");
-        const mobileTargetContract =
-            nextContract || (contracts.length > 0 ? contracts[contracts.length - 1] : null);
+        const totalCampaignPercentage = calculateCampaignProgressPercentage(contracts, currentUserId);
 
         return (
             <div className="space-y-4">
@@ -330,7 +323,7 @@ export function NoticeBoardMuralClient({
                             Summon Contracts
                         </Button>
                     )}
-                    {hasContracts && isPlayer && (
+                    {hasContracts && canClearContracts && (
                         <Button
                             disabled={isPending}
                             onClick={() => handleClearBoard(game.id)}
@@ -401,7 +394,7 @@ export function NoticeBoardMuralClient({
                                 <div
                                     key={contract.id}
                                     className={cardClasses}
-                                    data-active={isAvailable ? "true" : "false"}
+                                    data-active-card={isAvailable ? "true" : "false"}
                                 >
                                     {/* Cyberpunk corner brackets */}
                                     <div
@@ -435,7 +428,7 @@ export function NoticeBoardMuralClient({
                                                 CONTRACT #{contract.sequence_order}
                                             </span>
                                             <span className="text-xs font-black tracking-wider text-amber-500">
-                                                +{contract.progress_percentage}% Total
+                                                {contract.progress_percentage}% Total
                                             </span>
                                         </div>
 
