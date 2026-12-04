@@ -256,6 +256,9 @@ export async function saveSelections(
 
     try {
         const result = await prisma.$transaction(async (tx) => {
+            // 0. LOCK PESSIMISTA NA GUILDA para evitar criação concorrente de dois potes OPEN
+            await tx.$executeRaw`SELECT id FROM guilds WHERE id = ${guildId} FOR UPDATE`;
+
             // 1. Find or create the OPEN pool for this quest type in this guild
             let pool = await tx.pool.findFirst({
                 where: {
@@ -502,6 +505,7 @@ export async function executeRoll(
                         user_id: uId,
                         game_id: entry.game_id,
                         status: "SUGGESTED" as const,
+                        quest_type: typeEnum,
                     });
                 }
             }
@@ -522,6 +526,7 @@ export async function executeRoll(
                 },
                 data: {
                     status: "ACTIVE",
+                    quest_type: typeEnum,
                     start_date: new Date(),
                     end_date: null,
                     progress_percentage: 0,
@@ -759,6 +764,7 @@ export async function insertSpecialGame(
                     },
                     update: {
                         status: "ACTIVE",
+                        quest_type: typeEnum,
                         start_date: new Date(),
                         end_date: null,
                     },
@@ -766,6 +772,7 @@ export async function insertSpecialGame(
                         user_id: member.user_id,
                         game_id: dbGame.id,
                         status: "ACTIVE",
+                        quest_type: typeEnum,
                         progress_percentage: 0,
                         start_date: new Date(),
                     },

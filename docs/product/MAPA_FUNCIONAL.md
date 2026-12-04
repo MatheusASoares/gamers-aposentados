@@ -1,42 +1,45 @@
 # 🗺️ Mapeamento Funcional Completo: Gamers Aposentados
 
 > **Documento de Engenharia de Produto & Arquitetura Funcional**  
-> **Versão:** 1.0  
-> **Escopo:** Mapeamento exaustivo de todas as features, regras de negócio, fluxos de ponta a ponta, entidades manipuladas, atritos de UX e oportunidades de evolução (V2).
+> **Versão:** 2.0  
+> **Escopo:** Mapeamento exaustivo de todas as features, regras de negócio, fluxos de ponta a ponta, entidades manipuladas, atritos de UX e oportunidades de evolução.  
+> **Arquitetura Modular & Audits:** Consulte [MODULOS_E_AUDITORIA.md](file:///c:/Users/mathe/Desktop/gamers-aposentados/docs/audits/MODULOS_E_AUDITORIA.md) para o mapeamento exato de arquivos, modelos Prisma, testes e protocolo de auditoria módulo a módulo (`M0`–`M8`).
 
 ---
 
 ## 📑 Índice de Features
 
-1. [The Great Randomizer (Sorteio & Gestão de Potes/Pools)](#1-the-great-randomizer-sorteio--gestão-de-potespools)
-2. [Pausa Ativa & Inserção de Jogo Especial (Direct Active Insert)](#2-pausa-ativa--inserção-de-jogo-especial-direct-active-insert)
-3. [Notice Board (Mural de Contratos de Campanha por IA)](#3-notice-board-mural-de-contratos-de-campanha-por-ia)
-4. [Dashboard Central & Painéis de Acompanhamento (Hub da Guilda)](#4-dashboard-central--painéis-de-acompanhamento-hub-da-guilda)
-5. [Sistema de Reviews, Críticas e Avaliações](#5-sistema-de-reviews-críticas-e-avaliações)
-6. [Histórico de Quests & Retomada de Backlog (Quests History)](#6-histórico-de-quests--retomada-de-backlog-quests-history)
-7. [Mecanismo de Gamificação (XP Engine, Níveis & Level Up)](#7-mecanismo-de-gamificação-xp-engine-níveis--level-up)
-8. [Armário de Recompensas e Customização de Identidade (Wardrobe)](#8-armário-de-recompensas-e-customização-de-identidade-wardrobe)
-9. [Galeria Hall of Fame & Vitrine de Jogos Favoritos](#9-galeria-hall-of-fame--vitrine-de-jogos-favoritos)
-10. [Deals Tracker & Comparador Steam Family (US vs BR)](#10-deals-tracker--comparador-steam-family-us-vs-br)
-11. [Autenticação, Gestão de Usuários & Segurança de Acesso](#11-autenticação-gestão-de-usuários--segurança-de-acesso)
+1. [The Great Randomizer (Sorteio & Gestão de Potes/Pools)](#1-the-great-randomizer-sorteio--gestão-de-potespools) — `[M3]`
+2. [Pausa Ativa, Votação & Quests Pessoais](#2-pausa-ativa-votação--quests-pessoais) — `[M3]`
+3. [Notice Board (Mural de Contratos de Campanha por IA)](#3-notice-board-mural-de-contratos-de-campanha-por-ia) — `[M4]`
+4. [Dashboard Central & Painéis de Acompanhamento (Hub da Guilda)](#4-dashboard-central--painéis-de-acompanhamento-hub-da-guilda) — `[M5]`
+5. [Sistema de Reviews, Críticas e Avaliações](#5-sistema-de-reviews-críticas-e-avaliações) — `[M6]`
+6. [Histórico de Quests & Retomada de Backlog (Quests History)](#6-histórico-de-quests--retomada-de-backlog-quests-history) — `[M6]`
+7. [Mecanismo de Gamificação (XP Engine, Níveis & Level Up)](#7-mecanismo-de-gamificação-xp-engine-níveis--level-up) — `[M7]`
+8. [Armário de Recompensas e Customização de Identidade (Wardrobe)](#8-armário-de-recompensas-e-customização-de-identidade-wardrobe) — `[M7]`
+9. [Galeria Hall of Fame & Vitrine de Jogos Favoritos](#9-galeria-hall-of-fame--vitrine-de-jogos-favoritos) — `[M7]`
+10. [Deals Tracker, Comparador Steam Family & Deal Oracle](#10-deals-tracker-comparador-steam-family--deal-oracle) — `[M8]`
+11. [Autenticação, Gestão de Usuários & Segurança de Acesso](#11-autenticação-gestão-de-usuários--segurança-de-acesso) — `[M1]`
+12. [Sistema de Guildas, Multi-Tenancy & Convites](#12-sistema-de-guildas-multi-tenancy--convites) — `[M2]`
 
 ---
 
 ### 1. The Great Randomizer (Sorteio & Gestão de Potes/Pools)
-* **Objetivo:** Eliminar a paralisia de escolha dos jogadores através de um sorteio randômico, imparcial e auditável para definir os próximos jogos a serem jogados da fila de backlog.
+* **Objetivo:** Eliminar a paralisia de escolha dos jogadores através de um sorteio randômico, imparcial e auditável para definir os próximos jogos a serem jogados da fila de backlog, agora isolado por guilda (`multi-tenancy`).
 * **Como Funciona Atualmente:**
-  * O usuário acessa a aba do Randomizer (`/randomizer`) e escolhe a categoria: **Main Quest** (campanhas longas) ou **Side Quest** (jogos menores/rápidos).
-  * Cada jogador oficial (Matheus e Lucas) pesquisa jogos integrados à API da IGDB com autocomplete, recuperando título, capa em alta resolução e arte em landscape (artwork).
-  * **Regras de Pote:** 
-    * *Main Quest:* Requer exatamente 4 jogos no total (2 indicações por jogador).
-    * *Side Quest:* Requer exatamente 6 jogos no total (3 indicações por jogador).
-  * **Validações de Elegibilidade:** O sistema impede a inserção de jogos se: (a) já foi completado (`COMPLETED`) por qualquer jogador; (b) já está em andamento (`ACTIVE`); (c) possui progresso anterior e não foi abandonado (`DROPPED`) por **ambos** os jogadores oficiais.
-  * Ao salvar a lista de indicações, o sistema aciona a IA Gemini com Google Search Grounding para extrair e cachear a média de horas do *HowLongToBeat* (HLTB).
-  * Com o pote cheio e a quest anterior da categoria finalizada/dropada, o botão **"Roll"** é destravado. A execução do sorteio roda sob transação com Lock Pessimista (`FOR UPDATE`), fecha o `Pool`, define o `winner_game_id`, cria/atualiza os registros de `GameProgress` de todos os participantes como `SUGGESTED` e coloca o vencedor como `ACTIVE` com data de início registrada.
-* **Entidades / Estados Manipulados:** `Pool` (`OPEN` $\to$ `CLOSED`), `PoolEntry`, `Game`, `GameProgress` (`SUGGESTED`, `ACTIVE`), `User`.
+  * O usuário acessa a aba do Randomizer (`/randomizer`) e escolhe a categoria: **Main Quest** (campanhas longas) ou **Side Quest** (jogos menores/rápidos), respeitando o `quest_mode` configurado na guilda ativa (`MAIN_AND_SIDE` ou `ONLY_MAIN`).
+  * Cada membro ativo da guilda (`GuildMember.is_active = true`) pesquisa jogos integrados à API da IGDB com autocomplete, recuperando título, capa em alta resolução e arte em landscape (artwork).
+  * **Regras de Pote Customizáveis por Guilda:**
+    * *Main Quest:* Padrão de 2 indicações por membro ativo (configurável via `Guild.main_quest_nominations`).
+    * *Side Quest:* Padrão de 3 indicações por membro ativo (configurável via `Guild.side_quest_nominations`).
+    * Limite de quests ativas simultâneas controlado por `Guild.max_active_quests` (1 ou 2).
+  * **Validações de Elegibilidade:** O sistema impede a inserção de jogos na guilda se: (a) já foi completado (`COMPLETED`); (b) já está em andamento (`ACTIVE`); (c) possui progresso anterior e não foi abandonado (`DROPPED`) pelos membros participantes.
+  * Ao salvar a lista de indicações, o sistema aciona a IA Gemini com Google Search Grounding (ou endpoint batch `/api/ai/hltb`) para extrair e cachear a média de horas do *HowLongToBeat* (HLTB), protegido por lock pessimista em `Guild` para evitar criação de potes `OPEN` duplicados.
+  * Com o pote cheio e a quest anterior da categoria finalizada/dropada, o botão **"Roll"** é destravado. A execução do sorteio roda sob transação com Lock Pessimista (`FOR UPDATE`), fecha o `Pool` vinculado à `guild_id`, define o `winner_game_id`, cria/atualiza os registros de `GameProgress` dos participantes como `SUGGESTED` e coloca o vencedor como `ACTIVE` com `quest_type` isolado por progresso e data de início registrada.
+* **Entidades / Estados Manipulados:** `Guild`, `GuildMember`, `Pool` (`OPEN` $\to$ `CLOSED`), `PoolEntry`, `Game`, `GameProgress` (`SUGGESTED`, `ACTIVE`), `User`.
 * **Pontos de Atrito / Limitações:**
-  * Não há suporte a pesos de sorteio ou "mulligan" (direito a 1 re-roll emergencial por temporada se ambos concordarem).
-  * Se um jogador demorar dias para preencher sua cota, o outro fica bloqueado sem um sistema de notificação interna ou lembrete de pendência.
+  * Não há suporte a pesos de sorteio ou "mulligan" (direito a 1 re-roll emergencial por temporada se os membros concordarem).
+  * Se um jogador demorar dias para preencher sua cota, os demais ficam bloqueados sem um sistema de notificação push ou lembrete automático de pendência.
   * Não permite salvar rascunhos de listas de desejos prévias para importar no pote com um clique.
 * **Sugestões de Melhoria & Novas Mecânicas:**
   * **Sistema de Veto/Banish (Modo Draft):** Antes do Roll, cada jogador ganha o direito de banir 1 indicação do adversário, forçando escolhas mais estratégicas.
@@ -45,19 +48,22 @@
 
 ---
 
-### 2. Pausa Ativa & Inserção de Jogo Especial (Direct Active Insert)
-* **Objetivo:** Permitir que a guilda jogue lançamentos sazonais aguardados ou cooperativos de ocasião sem quebrar as regras de integridade do Randomizer convencional.
+### 2. Pausa Ativa, Votação & Quests Pessoais
+* **Objetivo:** Permitir que a guilda jogue lançamentos sazonais ou cooperativos de ocasião mediante consenso (Votação de Pausa Ativa), e dar a cada usuário um espaço próprio (**Quests Pessoais**) para acompanhar campanhas individuais sem interferir nos potes coletivos da guilda.
 * **Como Funciona Atualmente:**
-  * Um jogador oficial utiliza a função de inserção especial (`insertSpecialGame`), buscando o jogo na IGDB e definindo a categoria (`MAIN_QUEST` ou `SIDE_QUEST`).
-  * O sistema cria o registro de `Game`, pesquisa o HLTB via IA e injeta diretamente o status `ACTIVE` no `GameProgress` de ambos os jogadores.
-  * O jogo assume a posição de Quest Ativa no Dashboard, permitindo o acompanhamento de progresso sem necessidade de fechar um pote de sorteio.
-* **Entidades / Estados Manipulados:** `Game`, `GameProgress` (`ACTIVE`), `User`.
+  * **Votação de Pausa Ativa (`SpecialGameProposal` & `SpecialGameVote`):**
+    * Um membro ativo da guilda propõe um jogo especial (`proposeSpecialGame`) buscando na IGDB e escolhendo `MAIN` ou `SIDE`.
+    * Os membros elegíveis visualizam a proposta em `ActivePauseVotingBanner` / `ActivePauseVotingToast` e votam (`voteSpecialGameProposal`).
+    * Ao atingir aprovação com transação protegida por lock pessimista (`FOR UPDATE`) e revalidação de slot ativo, o jogo é promovido a `ACTIVE` (`is_special_release: true`) e uma `Pool` fechada (`is_special: true`) registra o histórico na guilda, exibindo a `SpecialReleaseBadge` na interface.
+  * **Quests Pessoais (`PersonalQuestHub` & `personal-quest-actions.ts`):**
+    * Cada usuário pode manter suas próprias `MAIN_QUEST` e `SIDE_QUEST` pessoais (inclusão direta ou sorteio pessoal), com `GameProgress.quest_type` isolado por jornada (`resolveProgressQuestType`) para evitar colisão entre metas pessoais e da guilda.
+* **Entidades / Estados Manipulados:** `SpecialGameProposal` (`PENDING`, `ACCEPTED`, `REJECTED`, `CANCELLED`), `SpecialGameVote`, `Pool` (`is_special`), `Game`, `GameProgress` (`quest_type`, `ACTIVE`), `User`, `Guild`.
 * **Pontos de Atrito / Limitações:**
-  * Não há distinção visual explícita no Dashboard entre uma quest fruto de sorteio do Randomizer e uma quest inserida por Pausa Ativa/Lançamento.
-  * Não há limite ou cooldown configurado, permitindo que a regra central do Randomizer seja ignorada repetidamente sem custo de gamificação.
+  * Não há limite ou cooldown configurado entre propostas de Pausa Ativa aprovadas na mesma temporada.
+  * Falta expiração automática (TTL) para propostas `PENDING` abandonadas sem votos.
 * **Sugestões de Melhoria & Novas Mecânicas:**
-  * **Tag de Evento / "Special Release":** Exibir uma badge visual diferenciada (ex: moldura roxa pulsante) para identificar que o jogo é um evento especial da guilda.
-  * **Votação de Pausa Ativa com Quórum:** Exigir confirmação/aceite mútuo dos dois jogadores na interface antes do jogo se tornar ativo.
+  * **Cooldown / Custo de Guilda:** Exigir um intervalo mínimo ou consumo de tokens de guilda para abrir uma nova Pausa Ativa.
+  * **Expiração Automática de Propostas:** Encerrar propostas `PENDING` após X dias sem quórum.
 
 ---
 
@@ -194,22 +200,22 @@
 
 ---
 
-### 10. Deals Tracker & Comparador Steam Family (US vs BR)
-* **Objetivo:** Otimizar as finanças da guilda ao monitorar promoções e apontar se a compra de um jogo sai mais barata na Steam Americana (USD) ou na Steam Brasileira (BRL), considerando o compartilhamento de biblioteca familiar (*Steam Family*).
+### 10. Deals Tracker, Comparador Steam Family & Deal Oracle
+* **Objetivo:** Otimizar as finanças da guilda ao monitorar promoções, apontar se a compra sai mais barata na Steam Americana (USD) ou Brasileira (BRL) para o compartilhamento *Steam Family*, persistir jogos rastreados/possuídos e recomendar ofertas personalizadas por IA.
 * **Como Funciona Atualmente:**
-  * Acessível na rota `/deals`, alimentado pelo `DealsContainer` e `DealsSearch`.
+  * Acessível na rota `/deals`, alimentado por `DealsContainer`, `DealsSearch`, `TopDealsCarousel`, `SteamSaleCountdownCard` e `DealOracleSection`.
   * **Consumo de APIs Externas:**
-    * *Steam Storefront API:* Preços oficiais em BRL e USD para contas das duas regiões.
+    * *Steam Storefront API:* Preços oficiais em BRL e USD para contas das duas regiões e avaliações Steam (`/api/deals/reviews`).
     * *IsThereAnyDeal (ITAD) API:* Rastreamento de Menor Preço Histórico (All-Time Low), descontos atuais em múltiplas lojas autorizadas e IDs de jogos.
-  * **Motor de Câmbio (`currencyService.ts`):** Consulta a cotação comercial USD/BRL em tempo real com sistema de cache em memória e fallback seguro offline.
-  * **Comparador de Economia Familiar (`dealComparator.ts`):** Converte os valores para a mesma moeda, calcula o percentual de desconto e indica expressamente qual loja oferece a maior economia para o grupo familiar da guilda.
-  * Exibe carrossel de principais ofertas em destaque ("Top Deals") e buscador com *debouncing* para pesquisar qualquer jogo do catálogo global.
-* **Entidades / Estados Manipulados:** Cache em memória (`dealsCache.ts`), APIs externas (Steam, ITAD, AwesomeAPI/Câmbio).
+  * **Motor de Câmbio & Comparação (`currencyService.ts`, `dealComparator.ts`):** Consulta a cotação comercial USD/BRL em tempo real com cache em memória (`dealsCache.ts`) e fallback offline seguro, indicando qual região oferece maior economia.
+  * **Persistência Pessoal & Alertas:** O usuário pode rastrear ofertas (`UserTrackedDeal`, exibidas também no `TrackedDealsAlert` do Dashboard), marcar jogos já possuídos (`UserOwnedDeal`) ou descartar títulos (`UserDismissedDeal`).
+  * **Deal Oracle (`dealsOracleService.ts` & `/api/deals/oracle`):** Motor baseado em Gemini que analisa histórico/gosto do jogador, gera recomendações por tier (`AAA`, `INDIE`, `HIDDEN_GEM`), persiste em `UserOracleRecommendation` e cruza com preços atuais da Steam.
+* **Entidades / Estados Manipulados:** `UserTrackedDeal`, `UserOwnedDeal`, `UserDismissedDeal`, `UserOracleRecommendation`, cache em memória (`dealsCache.ts`), APIs externas (Steam, ITAD, Câmbio, Gemini).
 * **Pontos de Atrito / Limitações:**
-  * Sem persistência de uma "Lista de Desejos de Preço" (Wishlist com alerta de menor preço no banco de dados).
-  * Rate-limits severos da API da Steam podem causar delays pontuais na busca sem um mecanismo de proxy/fallback com fila.
+  * Rate-limits severos da API da Steam podem causar delays pontuais em buscas/comparações em lote sem fila dedicada.
+  * Ainda não há envio automático de notificações externas (Discord/Push) quando um jogo rastreado atinge o Menor Preço Histórico.
 * **Sugestões de Melhoria & Novas Mecânicas:**
-  * **Alerta de Preço no Discord:** Webhook que avisa automaticamente no servidor da guilda quando um jogo presente no backlog atingir seu Menor Preço Histórico.
+  * **Alerta de Preço no Discord:** Webhook que avisa automaticamente no servidor da guilda quando um jogo em `UserTrackedDeal` atingir seu Menor Preço Histórico.
   * **Cálculo de Custo por Hora de Gameplay:** Integrar a média de horas do HLTB ao preço da promoção (ex: R$ 50 para 100 horas = R$ 0,50 por hora de entretenimento).
 
 ---
@@ -217,34 +223,52 @@
 ### 11. Autenticação, Gestão de Usuários & Segurança de Acesso
 * **Objetivo:** Proteger os dados da guilda, gerenciar sessões ativas e garantir controle de acesso baseado em funções (RBAC).
 * **Como Funciona Atualmente:**
-  * Autenticação via **NextAuth v5** com provedor de credenciais (`CredentialsProvider`) e suporte a tokens JWT e sessões no PostgreSQL.
-  * **RBAC & Jogadores Oficiais:** Apenas e-mails autenticados configurados na constante `RANDOMIZER_PLAYER_EMAILS` (Matheus e Lucas) possuem permissão para realizar ações de escrita no Randomizer e sorteios de pools. Visitantes recebem perfil de espectador.
+  * Autenticação via **NextAuth v5** (`auth.ts`, `auth.config.ts`) com provedor de credenciais (`CredentialsProvider`), proteção de rotas via `proxy.ts`, JWT/sessões no PostgreSQL e rate limiting (`rate-limiter.ts`).
+  * **RBAC em Banco & Papéis de Guilda:** O modelo `User` possui o enum `UserRole` (`GUILD_MASTER`, `MEMBER`), complementado por papéis locais por guilda (`GuildRole`: `LEADER`, `MEMBER`) e helpers em `permissions.ts` / `randomizer-players.ts`.
   * **Central de Configurações (`settings-modal.tsx`):** Permite alterar nome de exibição, username público, imagem de perfil e troca de senha protegida por validação da senha atual com hash `bcrypt`.
-  * **Upload de Ativos (`/api/upload`):** Integração com Vercel Blob com restrição a tipos de mídia válidos e sanitização de pastas (`avatars`, `screenshots`, `covers`).
-* **Entidades / Estados Manipulados:** `User`, `Account`, `Session`.
+  * **Upload de Ativos (`/api/upload`):** Integração com Vercel Blob com validação de assinatura/tipo de mídia (`file-validation.ts`) e sanitização de pastas (`avatars`, `screenshots`, `covers`).
+* **Entidades / Estados Manipulados:** `User` (`role`: `UserRole`), `Account`, `Session`.
 * **Pontos de Atrito / Limitações:**
-  * E-mails de jogadores oficiais estão hardcoded em constante no código ao invés de controlados por campo `role` (`ADMIN`, `PLAYER`, `SPECTATOR`) na tabela `users`.
+  * Ainda coexistem verificações legadas de `RANDOMIZER_PLAYER_EMAILS` em fluxos pontuais junto ao RBAC em banco.
   * Ausência de fluxo de recuperação de senha por e-mail (Magic Link / Reset Token).
 * **Sugestões de Melhoria & Novas Mecânicas:**
-  * **Migração para RBAC em Banco:** Criar enum `UserRole` no schema Prisma para facilitar inclusão de novos membros ou espectadores sem deploy de código.
+  * **Unificação 100% em RBAC de Banco/Guilda:** Eliminar qualquer dependência restante de constantes de e-mail em favor exclusivo de `UserRole` e `GuildRole`.
   * **Integração OAuth com Steam e Discord:** Login direto com conta Steam para sincronizar conquistas, biblioteca e avatar com um clique.
+
+---
+
+### 12. Sistema de Guildas, Multi-Tenancy & Convites
+* **Objetivo:** Permitir que múltiplos grupos de amigos criem suas próprias guildas isoladas, personalizem regras do Randomizer, gerenciem membros via convites e evoluam uma progressão coletiva de guilda.
+* **Como Funciona Atualmente:**
+  * Acessível via `/guild` e convites diretos em `/invite/[code]`, gerenciado por `guild-actions.ts` e `guild-gamification-actions.ts`.
+  * **Multi-Tenancy & Troca de Contexto:** Usuários podem criar guildas (`CreateGuildModal`), entrar por código de convite (`JoinGuildModal`, `AcceptInviteButton`) e alternar a guilda ativa na sessão (`GuildSwitcher`).
+  * **Governança & Regras Customizáveis (`GuildSettingsModal`, `GuildRoster`):** Líderes (`GuildRole.LEADER` / `owner_id`) definem papéis, alternam membros ativos/espectadores (`is_active`) e ajustam regras (`quest_mode`, `main_quest_nominations`, `side_quest_nominations`, `max_active_quests`).
+  * **Gamificação da Guilda (`guild-xp-engine.ts`, `guild-rewards.ts`):** Sistema próprio de XP e 25 níveis com escala sub-linear por membros ativos, desbloqueando títulos, banners, emblemas e mascotes exibidos pelo `GuildMascotCompanion` e customizados no `GuildCustomizerModal`.
+* **Entidades / Estados Manipulados:** `Guild`, `GuildMember`, `GuildRole` (`LEADER`, `MEMBER`), além de vínculo por `guild_id` em `Pool`, `SpecialGameProposal` e `CampaignContract`.
+* **Pontos de Atrito / Limitações:**
+  * Transferência de posse (`owner_id`) e logs de auditoria administrativa de guilda ainda são limitados.
+  * Não há histórico comparativo entre guildas (ranking inter-guildas).
+* **Sugestões de Melhoria & Novas Mecânicas:**
+  * **Temporadas & Ranking entre Guildas:** Placar sazonal opcional comparando conclusão e horas jogadas entre guildas públicas.
+  * **Log de Auditoria da Guilda:** Registro de entradas, saídas, mudanças de regras e aprovações de Pausa Ativa.
 
 ---
 
 ## 📊 1. Matriz de Novas Ideias & Melhorias
 
-| Feature | Melhoria / Nova Funcionalidade | Esforço | Impacto |
-| :--- | :--- | :---: | :---: |
-| **Notice Board** | **Editor Manual & Reversão de Contratos:** Ajustar textos, metas de progresso e desfazer marcação de concluído. | Médio | **Alto** |
-| **The Great Randomizer** | **Sistema de Veto / Banish (Draft Mode):** Cada jogador pode banir 1 indicação do adversário antes do sorteio. | Baixo | **Alto** |
-| **Reviews & Hall da Fama** | **Review em Duelo (Head-to-Head):** Comparativo lado a lado de notas, horas reais e opiniões dos 2 jogadores. | Médio | **Alto** |
-| **Deals Tracker** | **Wishlist Integrada & Webhook de Menor Preço no Discord:** Alerta instantâneo quando jogos da lista caem de preço. | Médio | **Alto** |
-| **Gamificação & XP** | **Streak Diário de Progresso (Daily Streak):** Bônus multiplicador de XP para registros em dias consecutivos. | Baixo | **Médio** |
-| **The Great Randomizer** | **Reroll Token (Consumo de Moeda/XP):** Permitir gastar prestígio para descartar um sorteio indesejado. | Baixo | **Médio** |
-| **Histórico de Quests** | **Gamers Wrapped Anual:** Geração de infográfico automático de fim de ano com retrospectiva da guilda. | Médio | **Alto** |
-| **Autenticação & Perfis** | **Integração OAuth com Steam:** Login e importação automática de horas jogadas e conquistas platinadas. | Alto | **Alto** |
-| **Dashboard** | **Ghost Mode / Batalha de Progresso Visual:** Linha do tempo sobreposta em tempo real de quem está na frente no jogo ativo. | Médio | **Médio** |
-| **Armário de Recompensas** | **Badges por Conquistas Narrativas:** Cosméticos liberados por feitos especiais (ex: 5 RPGs > 50h zerados). | Baixo | **Médio** |
+| Feature | Melhoria / Nova Funcionalidade | Esforço | Impacto | Status |
+| :--- | :--- | :---: | :---: | :---: |
+| **Notice Board (`M4`)** | **Editor Manual & Reversão de Contratos:** Ajustar textos, metas de progresso e desfazer marcação de concluído. | Médio | **Alto** | `Pendente` |
+| **Randomizer (`M3`)** | **Sistema de Veto / Banish (Draft Mode):** Cada jogador pode banir 1 indicação do adversário antes do sorteio. | Baixo | **Alto** | `Pendente` |
+| **Reviews & Hall (`M6`/`M7`)** | **Review em Duelo (Head-to-Head):** Comparativo lado a lado de notas, horas reais e opiniões dos jogadores. | Médio | **Alto** | `Pendente` |
+| **Deals Tracker (`M8`)** | **Wishlist Integrada (Tracked Deals) & Deal Oracle:** Persistência de desejos e recomendação por IA implementadas; pendente webhook no Discord. | Médio | **Alto** | `Parcial` |
+| **Gamificação & XP (`M7`)** | **Streak Diário de Progresso (Daily Streak):** Bônus multiplicador de XP para registros em dias consecutivos. | Baixo | **Médio** | `Pendente` |
+| **Randomizer (`M3`)** | **Reroll Token (Consumo de Moeda/XP):** Permitir gastar prestígio para descartar um sorteio indesejado. | Baixo | **Médio** | `Pendente` |
+| **Histórico de Quests (`M6`)** | **Gamers Wrapped Anual:** Geração de infográfico automático de fim de ano com retrospectiva da guilda. | Médio | **Alto** | `Pendente` |
+| **Auth & Perfis (`M1`)** | **RBAC em Banco + OAuth com Steam:** `UserRole` e `GuildRole` implementados no Prisma; pendente OAuth Steam/Discord. | Alto | **Alto** | `Parcial` |
+| **Pausa Ativa (`M3`)** | **Votação com Quórum & Badge Special Release:** Propostas, votos e badges visuais implementados. | Médio | **Alto** | `Implementado` |
+| **Dashboard (`M5`)** | **Ghost Mode / Batalha de Progresso Visual:** Linha do tempo sobreposta em tempo real de quem está na frente no jogo ativo. | Médio | **Médio** | `Pendente` |
+| **Armário (`M7`)** | **Badges por Conquistas Narrativas:** Cosméticos liberados por feitos especiais (ex: 5 RPGs > 50h zerados). | Baixo | **Médio** | `Pendente` |
 
 ---
 

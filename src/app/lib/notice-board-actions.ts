@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
 import { auth } from "@/auth";
 import { revalidatePath } from "next/cache";
 import { isRandomizerPlayer, RANDOMIZER_PLAYER_EMAILS } from "@/lib/randomizer-players";
@@ -18,6 +19,8 @@ export async function generateNoticeBoardAction(gameId: string) {
     if (!session?.user?.id || !session.user.email) {
         return { success: false, error: "Usuário não autenticado" };
     }
+
+    let tokenReserved = false;
 
     try {
         const game = await prisma.game.findUnique({
@@ -42,7 +45,7 @@ export async function generateNoticeBoardAction(gameId: string) {
             return { success: true, cached: true };
         }
 
-        // 2. VERIFICAÇÃO DE PERMISSÕES, TOKENS E COOLDOWN PARA MEMBROS
+        // 2. VERIFICAÇÃO DE PERMISSÕES, TOKENS E COOLDOWN PARA MEMBROS (COM RESERVA ATÔMICA)
         const user = await prisma.user.findUnique({
             where: { id: session.user.id },
         });
@@ -55,12 +58,10 @@ export async function generateNoticeBoardAction(gameId: string) {
 
         if (!isGM) {
             const now = new Date();
-            let currentTokens = user.notice_board_tokens ?? 2;
             const lastReset = user.last_token_reset ? new Date(user.last_token_reset) : now;
 
-            // Reset mensal automático de tokens
+            // Reset mensal automático de tokens (somente se ainda não foi resetado neste mês)
             if (now.getMonth() !== lastReset.getMonth() || now.getFullYear() !== lastReset.getFullYear()) {
-                currentTokens = 2;
                 await prisma.user.update({
                     where: { id: user.id },
                     data: {
@@ -70,25 +71,48 @@ export async function generateNoticeBoardAction(gameId: string) {
                 });
             }
 
-            // Checar se está em cooldown por abandono prematuro
-            if (user.ai_cooldown_until && new Date(user.ai_cooldown_until) > now) {
-                const diffDays = Math.ceil((new Date(user.ai_cooldown_until).getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-                return {
-                    success: false,
-                    error: `Você está em cooldown por ter abandonado uma quest recentemente com pouco progresso. A geração por IA estará liberada em ${diffDays} dia(s). Você pode utilizar a Trilha Manual gratuitamente a qualquer momento!`,
-                };
-            }
+            // Reserva atômica de 1 token ANTES da chamada lenta de IA (impede saldo negativo em chamadas concorrentes)
+            const reserved = await prisma.user.updateMany({
+                where: {
+                    id: user.id,
+                    notice_board_tokens: { gt: 0 },
+                    OR: [
+                        { ai_cooldown_until: null },
+                        { ai_cooldown_until: { lte: now } },
+                    ],
+                },
+                data: {
+                    notice_board_tokens: { decrement: 1 },
+                },
+            });
 
-            // Checar se possui tokens disponíveis
-            if (currentTokens <= 0) {
+            if (reserved.count === 0) {
+                const freshUser = await prisma.user.findUnique({
+                    where: { id: user.id },
+                    select: { ai_cooldown_until: true, notice_board_tokens: true },
+                });
+
+                if (freshUser?.ai_cooldown_until && new Date(freshUser.ai_cooldown_until) > now) {
+                    const diffDays = Math.ceil(
+                        (new Date(freshUser.ai_cooldown_until).getTime() - now.getTime()) /
+                            (1000 * 60 * 60 * 24),
+                    );
+                    return {
+                        success: false,
+                        error: `Você está em cooldown por ter abandonado uma quest recentemente com pouco progresso. A geração por IA estará liberada em ${diffDays} dia(s). Você pode utilizar a Trilha Manual gratuitamente a qualquer momento!`,
+                    };
+                }
+
                 return {
                     success: false,
                     error: "Você atingiu o limite de 2 gerações de Mural por IA este mês. Utilize a Trilha Manual ou aguarde a renovação mensal dos tokens!",
                 };
             }
+
+            tokenReserved = true;
         }
 
-        // 3. GERAÇÃO DOS CONTRATOS VIA IA (OpenAI / DeepSeek)
+        // 3. GERAÇÃO DOS CONTRATOS VIA IA (OpenAI / DeepSeek / Gemini)
         const generatedContracts = await generateContractsForGame({
             title: game.title,
             quest_type: game.quest_type,
@@ -138,16 +162,6 @@ export async function generateNoticeBoardAction(gameId: string) {
                     skipDuplicates: true,
                 });
             }
-
-            // Consumir 1 token do usuário se não for GM
-            if (!isGM) {
-                await tx.user.update({
-                    where: { id: user.id },
-                    data: {
-                        notice_board_tokens: { decrement: 1 },
-                    },
-                });
-            }
         });
 
         revalidatePath("/dashboard");
@@ -155,6 +169,27 @@ export async function generateNoticeBoardAction(gameId: string) {
         revalidatePath(`/games/${gameId}`);
         return { success: true };
     } catch (err: unknown) {
+        // Estorno automático do token reservado se a IA falhar ou se houver colisão concorrente
+        if (tokenReserved) {
+            try {
+                await prisma.user.update({
+                    where: { id: session.user.id },
+                    data: { notice_board_tokens: { increment: 1 } },
+                });
+            } catch (refundErr) {
+                console.error("Erro ao estornar token do Notice Board:", refundErr);
+            }
+        }
+
+        // Recuperação graciosa em caso de geração simultânea do mesmo jogo (P2002)
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+            await ensureUserContractProgress(session.user.id, gameId);
+            revalidatePath("/dashboard");
+            revalidatePath("/board");
+            revalidatePath(`/games/${gameId}`);
+            return { success: true, cached: true };
+        }
+
         console.error("Erro ao gerar mural de contratos:", err);
         return {
             success: false,

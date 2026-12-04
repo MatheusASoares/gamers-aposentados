@@ -6,6 +6,7 @@ import { NoticeBoardMuralClient } from "@/components/contracts/NoticeBoardMuralC
 import { ensureUserContractProgress } from "@/app/lib/notice-board-actions";
 
 import { getActiveGuild } from "@/app/lib/guild-actions";
+import { buildProgressQuestTypeWhere } from "@/lib/quest-validation";
 
 export default async function ContractsPage() {
     const session = await auth();
@@ -26,7 +27,7 @@ export default async function ContractsPage() {
             where: {
                 user_id: userId,
                 status: "ACTIVE",
-                game: { quest_type: "MAIN_QUEST" },
+                ...buildProgressQuestTypeWhere("MAIN_QUEST"),
             },
             include: { game: true },
         }),
@@ -34,7 +35,7 @@ export default async function ContractsPage() {
             where: {
                 user_id: userId,
                 status: "ACTIVE",
-                game: { quest_type: "SIDE_QUEST" },
+                ...buildProgressQuestTypeWhere("SIDE_QUEST"),
             },
             include: { game: true },
         }),

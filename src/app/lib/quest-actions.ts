@@ -6,7 +6,11 @@ import { revalidatePath } from "next/cache";
 
 import { recalculateUserXPAndLevel } from "@/app/lib/gamification-actions";
 import { ensureUserContractProgress } from "@/services/notice-board-progression";
-import { updateQuestProgressSchema } from "@/lib/quest-validation";
+import {
+    updateQuestProgressSchema,
+    resolveProgressQuestType,
+    buildProgressQuestTypeWhere,
+} from "@/lib/quest-validation";
 
 export async function updateQuestProgress(
     gameId: string,
@@ -432,21 +436,24 @@ export async function resumeDroppedQuest(gameId: string): Promise<{ success: boo
                 return { success: false, error: "Apenas jogos abandonados (dropped) podem ser retomados." };
             }
 
+            const effectiveQuestType = resolveProgressQuestType({
+                quest_type: existing.quest_type,
+                game,
+            });
+
             // Verificar se o usuário já possui outro jogo ACTIVE na mesma categoria (MAIN_QUEST ou SIDE_QUEST)
             const activeQuestsInCategory = await tx.gameProgress.findMany({
                 where: {
                     user_id: session.user.id,
                     status: "ACTIVE",
-                    game: {
-                        quest_type: game.quest_type,
-                    },
+                    ...buildProgressQuestTypeWhere(effectiveQuestType),
                 },
                 include: { game: true },
             });
 
             if (activeQuestsInCategory.length > 0) {
                 const activeTitle = activeQuestsInCategory[0].game.title;
-                const categoryLabel = game.quest_type === "MAIN_QUEST" ? "Main Quest" : "Side Quest";
+                const categoryLabel = effectiveQuestType === "MAIN_QUEST" ? "Main Quest" : "Side Quest";
                 return {
                     success: false,
                     error: `Você já possui a ${categoryLabel} "${activeTitle}" ativa. Conclua ou pause antes de retomar outra.`,

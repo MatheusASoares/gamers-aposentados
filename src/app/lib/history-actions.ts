@@ -2,6 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
+import { resolveProgressQuestType } from "@/lib/quest-validation";
 
 export interface HistoryCandidate {
     id: string;
@@ -254,7 +255,7 @@ export async function getUserPersonalQuestHistory(userId: string): Promise<Perso
             title: p.game.title,
             coverUrl: p.game.cover_url,
             artworkUrl: p.game.artwork_url,
-            questType: p.game.quest_type,
+            questType: resolveProgressQuestType(p),
             status: p.status,
             progress_percentage: p.progress_percentage,
             hltbTime: p.game.hltb_time,

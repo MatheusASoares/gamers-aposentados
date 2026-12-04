@@ -1,5 +1,6 @@
 import { QuestType } from "@prisma/client";
 import { calculateGuildLevelFromXP } from "./guild-xp-engine";
+import { resolveProgressQuestType } from "./quest-validation";
 
 export interface GuildGameXPParams {
   questType: QuestType;
@@ -92,6 +93,7 @@ export interface GuildGamificationInput {
     user: {
       gameProgress: Array<{
         is_platinum: boolean;
+        quest_type?: QuestType | null;
         game: {
           id: string;
           title: string;
@@ -146,7 +148,7 @@ export function computeGuildGamificationData(
     // 1. Quests Zeradas (Dinâmico: Base de honra + horas HLTB + platina proporcional)
     for (const progress of member.user.gameProgress) {
       const calc = calculateGuildGameXP({
-        questType: progress.game.quest_type,
+        questType: resolveProgressQuestType(progress),
         hltbHours: progress.game.hltb_time,
         isPlatinum: progress.is_platinum,
       });

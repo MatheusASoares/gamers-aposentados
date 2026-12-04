@@ -1,5 +1,6 @@
 import { QuestType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { resolveProgressQuestType } from '@/lib/quest-validation';
 
 export interface RankTier {
   id: string;
@@ -232,7 +233,7 @@ export async function recalculateUserXPAndLevel(userId: string) {
   for (const progress of completedProgresses) {
     const gameXP = calculateGameXP({
       hltbHours: progress.game.hltb_time,
-      questType: progress.game.quest_type,
+      questType: resolveProgressQuestType(progress),
       isPlatinum: progress.is_platinum,
       failedRollsCount: 0,
     });
@@ -287,6 +288,7 @@ export async function recalculateAllUsersXPAndLevel(chunkSize = 50): Promise<{ c
       select: {
         user_id: true,
         is_platinum: true,
+        quest_type: true,
         game: {
           select: {
             hltb_time: true,
@@ -313,7 +315,7 @@ export async function recalculateAllUsersXPAndLevel(chunkSize = 50): Promise<{ c
   for (const progress of allProgresses) {
     const gameXP = calculateGameXP({
       hltbHours: progress.game.hltb_time,
-      questType: progress.game.quest_type,
+      questType: resolveProgressQuestType(progress),
       isPlatinum: progress.is_platinum,
       failedRollsCount: 0,
     });

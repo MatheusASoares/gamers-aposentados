@@ -10,9 +10,12 @@
 gamers-aposentados/
 ├── .agent/                  # Configurações do Antigravity / Agentic Kit
 ├── .agents/                 # Agentes e habilidades (Skills) do projeto
-├── docs/                    # Guia de deploy, regras de negócio e relatórios
-│   ├── DEPLOYMENT_GUIDE.md  # Manual oficial de produção e contingência
-│   └── business-rules.md    # Especificação das regras da guilda
+├── docs/                    # Documentação organizada por domínio funcional
+│   ├── architecture/        # Arquitetura, stack, integrações e deploy
+│   ├── product/             # Mapa funcional, regras de negócio e relatórios de impacto
+│   ├── design/              # Especificações visuais, temas e roteiro mobile
+│   ├── gamification/        # Engines de XP, recompensas e propostas
+│   └── audits/              # Manifesto modular (MODULOS_E_AUDITORIA.md) e histórico por data (YYYY-MM-DD/)
 ├── prisma/                  # Schema da base de dados e seeds
 │   ├── schema.prisma        # Modelos (User, Game, GameProgress, Review, Pool)
 │   ├── seed.ts              # População inicial de testes e mock data

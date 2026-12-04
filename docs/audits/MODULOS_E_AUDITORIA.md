@@ -1,0 +1,312 @@
+# 🧩 Manifesto de Módulos & Guia de Auditoria Modular
+
+> **Documento de Arquitetura Lógica & Governança de Audits**  
+> **Versão:** 1.0  
+> **Estratégia:** Modularização lógica (sem movimentação física de pastas em `src/`), desenhada para permitir **auditorias completas módulo a módulo** com consumo mínimo de contexto e tokens.  
+> **Referência Funcional:** [MAPA_FUNCIONAL.md](file:///c:/Users/mathe/Desktop/gamers-aposentados/docs/product/MAPA_FUNCIONAL.md)
+
+---
+
+## 🎯 Por que este Manifesto existe?
+
+Auditar o repositório inteiro em uma única conversa esgota o limite de tokens antes de aprofundar em regras de negócio, queries Prisma, segurança e UX.  
+Este documento particiona o sistema em **9 módulos lógicos (`M0` a `M8`)** com fronteiras explícitas. Para auditar qualquer módulo, basta ler **exclusivamente** os arquivos listados na seção daquele módulo e os respectivos modelos do [`prisma/schema.prisma`](file:///c:/Users/mathe/Desktop/gamers-aposentados/prisma/schema.prisma).
+
+---
+
+## 📊 Tracker de Auditorias por Módulo
+
+Convenção de relatório de saída: `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}.md`
+
+> 📂 **Histórico de Auditorias Completas (Legado):**
+> - [2026-07-15](file:///c:/Users/mathe/Desktop/gamers-aposentados/docs/audits/2026-07-15/project-audit.md) (`docs/audits/2026-07-15/project-audit.md`)
+> - [2026-11-06](file:///c:/Users/mathe/Desktop/gamers-aposentados/docs/audits/2026-11-06/audit-report-2026.md) (`docs/audits/2026-11-06/audit-report-2026.md`)
+> - [2026-11-23](file:///c:/Users/mathe/Desktop/gamers-aposentados/docs/audits/2026-11-23/audit-report-2026-11-23.md) (`docs/audits/2026-11-23/audit-report-2026-11-23.md`)
+
+| Módulo | Nome | Última Auditoria | Status | Relatório |
+| :---: | :--- | :---: | :---: | :--- |
+| **M0** | Core, Infraestrutura & Shared UI | — | `Pendente` | — |
+| **M1** | Autenticação, Usuários & Segurança de Acesso | — | `Pendente` | — |
+| **M2** | Guildas, Multi-Tenancy & Convites | — | `Pendente` | — |
+| **M3** | Randomizer, Pausa Ativa & Quests Pessoais | — | `Pendente` | — |
+| **M4** | Notice Board (Mural de Contratos por IA) | — | `Pendente` | — |
+| **M5** | Dashboard Central & Hub da Guilda | — | `Pendente` | — |
+| **M6** | Reviews & Histórico de Quests | — | `Pendente` | — |
+| **M7** | Perfil, Gamificação Individual, Wardrobe & Hall of Fame | — | `Pendente` | — |
+| **M8** | Deals Tracker, Comparador Steam & Deal Oracle | — | `Pendente` | — |
+
+> 💡 **Ordem recomendada de execução:** `M1` → `M2` → `M3` → `M4` → `M8` → `M6` → `M7` → `M5` → `M0` (priorizando superfícies críticas de segurança, concorrência, multi-tenancy e APIs externas/IA).
+
+---
+
+## 🕸️ Mapa de Dependências entre Módulos
+
+```mermaid
+flowchart TD
+    M0["M0: Core, Infra & Shared UI"]
+    M1["M1: Auth, Users & RBAC"]
+    M2["M2: Guildas & Multi-Tenancy"]
+    M3["M3: Randomizer, Pausa Ativa & Personal Quests"]
+    M4["M4: Notice Board (IA)"]
+    M5["M5: Dashboard & Hub"]
+    M6["M6: Reviews & Histórico"]
+    M7["M7: Perfil, XP & Wardrobe"]
+    M8["M8: Deals Tracker & Deal Oracle"]
+
+    M0 --> M1
+    M0 --> M2
+    M0 --> M3
+    M0 --> M4
+    M0 --> M5
+    M0 --> M6
+    M0 --> M7
+    M0 --> M8
+
+    M1 --> M2
+    M1 --> M3
+    M1 --> M7
+    M2 --> M3
+    M2 --> M4
+    M2 --> M5
+    M2 --> M6
+    M3 --> M4
+    M3 --> M5
+    M3 --> M6
+    M3 --> M7
+    M4 --> M5
+    M6 --> M7
+    M8 --> M5
+```
+
+---
+
+## 📦 Especificação Detalhada dos Módulos
+
+### M0 — Core, Infraestrutura & Shared UI
+* **Escopo Funcional:** Fundação técnica do app, layouts globais, navegação (Desktop Sidebar/Header + Mobile BottomNav/Drawer), primitivos de UI reutilizáveis, cliente Prisma, cliente Gemini, utilitários de IGDB/imagem/rate-limit e scripts de manutenção.
+* **Arquivos do Módulo:**
+  * **Rotas, Layouts & Config:** `src/app/layout.tsx`, `src/app/globals.css`, `src/app/(main)/layout.tsx`, `src/app/(auth)/layout.tsx`, `next.config.ts`
+  * **Libs & Infra:** `src/lib/prisma.ts`, `src/lib/gemini.ts`, `src/lib/igdb-utils.ts`, `src/lib/rate-limiter.ts`, `src/lib/file-validation.ts`, `src/lib/image-compressor.ts`, `src/lib/utils.ts`, `src/app/lib/igdb.ts`, `src/app/lib/backfill-art.ts`
+  * **Componentes UI (`src/components/ui/*`):** `app-dropdown.tsx`, `avatar.tsx`, `badge.tsx`, `button.tsx`, `card.tsx`, `dialog.tsx`, `dropdown-menu.tsx`, `game-autocomplete.tsx`, `input.tsx`, `label.tsx`, `separator.tsx`, `tabs.tsx`, `themed-progress-bar.tsx`, `title-badge.tsx`, `user-avatar.tsx`, `user-link.tsx`
+  * **Componentes Layout (`src/components/layout/*`):** `actions.ts`, `app-logo.tsx`, `auth-buttons.tsx`, `bottom-nav.tsx`, `breadcrumbs.tsx`, `header.tsx`, `mobile-nav.tsx`, `sidebar.tsx`
+  * **Providers:** `src/components/providers/index.tsx`, `src/components/providers/theme-provider.tsx`
+  * **Tipos & Scripts:** `src/types/api.ts`, `src/types/game.ts`, `src/scripts/migrate-to-guilds.ts`, `src/scripts/seed-roles.ts`, `src/scripts/verify-phase1.ts`
+* **Modelos & Enums Prisma:** `Game` (entidade base compartilhada), `GameStatus`, `QuestType`, índices globais em `prisma/schema.prisma`.
+* **Testes Relacionados:**
+  * `tests/accessibility-labels.spec.ts`
+  * `tests/blob-cleanup-memory.spec.ts`
+  * `tests/game-autocomplete-guard.spec.ts`
+  * `tests/igdb-sanitization.spec.ts`
+  * `tests/schema-cascade-delete.spec.ts`
+  * `tests/schema-indexes.spec.ts`
+  * `tests/security-backfill.spec.ts`
+* **Fronteiras:** Fornece base para M1–M8. Alterações em `ui/*`, `layout/*` ou `prisma.ts` impactam todo o sistema.
+* **Checklist de Riscos Específicos:**
+  * Ausência ou má configuração de security headers (`CSP`, `X-Frame-Options`, `Referrer-Policy`) em `next.config.ts`.
+  * Rate limiter em memória (`rate-limiter.ts`) em ambiente serverless e limpeza de memória.
+  * Sanitização de queries IGDB e execução segura de scripts/backfill.
+  * Acessibilidade (labels, foco, contraste) e política anti-microtexto/Dual-Paradigm nos componentes `ui/*` e `layout/*`.
+
+---
+
+### M1 — Autenticação, Usuários & Segurança de Acesso
+* **Escopo Funcional:** Login, registro de novos usuários, gestão de sessão (NextAuth v5 + JWT/DB), middleware/proxy de proteção de rotas, configurações de conta (alteração de senha, avatar, username), RBAC (`UserRole`) e upload seguro de mídia no Vercel Blob.
+* **Arquivos do Módulo:**
+  * **Rotas:** `src/app/(auth)/login/page.tsx`, `src/app/(auth)/register/page.tsx`
+  * **APIs:** `src/app/api/auth/[...nextauth]/route.ts`, `src/app/api/upload/route.ts`
+  * **Core Auth & Actions:** `src/auth.ts`, `src/auth.config.ts`, `src/next-auth.d.ts`, `src/proxy.ts`, `src/app/lib/actions.ts`, `src/lib/actions.ts`, `src/app/lib/user-actions.ts`, `src/lib/permissions.ts`
+  * **Componentes:** `src/components/auth/login-form.tsx`, `src/components/auth/login-modal.tsx`, `src/components/auth/register-form.tsx`, `src/components/auth/register-modal.tsx`, `src/components/auth/settings-modal.tsx`, `src/components/auth/user-menu.tsx`
+* **Modelos & Enums Prisma:** `User`, `Account`, `Session`, `UserRole` (`GUILD_MASTER`, `MEMBER`).
+* **Testes Relacionados:**
+  * `tests/auth.spec.ts`
+  * `tests/auth-rate-limiting.spec.ts`
+  * `tests/auth-registration-guild-isolation.spec.ts`
+  * `tests/change-password.spec.ts`
+  * `tests/rbac-permissions.spec.ts`
+  * `tests/upload-sanitization.spec.ts`
+* **Fronteiras:** Consome `rate-limiter.ts` e `file-validation.ts` de M0; provê sessão e permissões para M2–M8. *(Nota: `user-actions.ts` também toca favoritos do perfil — validar fronteira com M7).*
+* **Checklist de Riscos Específicos:**
+  * Broken Access Control e proteção de rotas no `proxy.ts`.
+  * Brute-force e enumeração de usuários no login/registro.
+  * Validação de senha atual + hash `bcrypt` em troca de senha.
+  * Upload arbitrário, spoofing de MIME type e path traversal em `/api/upload`.
+  * Coerência entre `UserRole` em banco e constantes legadas de fundadores.
+
+---
+
+### M2 — Guildas, Multi-Tenancy & Convites
+* **Escopo Funcional:** Criação, configuração e troca de guildas (`GuildSwitcher`), entrada via código/link de convite (`/invite/[code]`), gestão de elenco (`GuildRoster`, papéis `LEADER`/`MEMBER` e status `is_active`), regras customizadas da guilda (modo de quest, cotas de indicação, limite de quests ativas) e gamificação/recompensas da guilda (XP, níveis, mascotes, emblemas).
+* **Arquivos do Módulo:**
+  * **Rotas:** `src/app/(main)/guild/page.tsx`, `src/app/(main)/invite/[code]/page.tsx`
+  * **Actions & Engines:** `src/app/lib/guild-actions.ts`, `src/app/lib/guild-gamification-actions.ts`, `src/lib/guild-xp-engine.ts`, `src/lib/guild-gamification-utils.ts`, `src/lib/constants/guild-rewards.ts`
+  * **Componentes (`src/components/guild/*`):** `AcceptInviteButton.tsx`, `CreateGuildModal.tsx`, `GuildCustomizerModal.tsx`, `GuildEmptyState.tsx`, `GuildHeader.tsx`, `GuildMascotCompanion.tsx`, `GuildRewardsCustomizationModule.tsx`, `GuildRewardsShowcase.tsx`, `GuildRoster.tsx`, `GuildSettingsModal.tsx`, `GuildSwitcher.tsx`, `JoinGuildModal.tsx`
+* **Modelos & Enums Prisma:** `Guild`, `GuildMember`, `GuildRole` (`LEADER`, `MEMBER`).
+* **Testes Relacionados:**
+  * `tests/guild-custom-rules.spec.ts`
+  * `tests/guild-gamification.spec.ts`
+  * `tests/guild-radar.spec.ts`
+* **Fronteiras:** Depende de M1 (sessão) e M0; fornece contexto de `guild_id` e regras de cota/slots para M3, M4, M5 e M6.
+* **Checklist de Riscos Específicos:**
+  * Isolamento multi-tenant: verificar se toda leitura/mutação checa `GuildMember` do usuário logado.
+  * Escalação de privilégio: apenas `LEADER` / `owner_id` deve alterar configurações, cosméticos da guilda ou remover membros.
+  * Validação de `invite_code` e prevenção de entrada duplicada ou vazamento de dados de guildas privadas.
+  * Consistência de `quest_mode`, `main_quest_nominations`, `side_quest_nominations` e `max_active_quests`.
+
+---
+
+### M3 — Randomizer, Pausa Ativa & Quests Pessoais
+* **Escopo Funcional:** Núcleo de escolha e andamento de jogos: gestão de potes (`Pool` / `PoolEntry`), integração IGDB e estimativa HLTB via IA, sorteio transacional com lock pessimista, fluxo de Pausa Ativa com votação por quórum (`SpecialGameProposal` / `SpecialGameVote`), progressão individual/conjunta de quests ativas e o Hub de Quests Pessoais (`PersonalQuestHub`).
+* **Arquivos do Módulo:**
+  * **Rotas:** `src/app/(main)/randomizer/page.tsx`
+  * **APIs:** `src/app/api/pools/route.ts`, `src/app/api/igdb/route.ts`, `src/app/api/games/route.ts`, `src/app/api/ai/hltb/route.ts`
+  * **Actions & Libs:** `src/app/lib/pool-actions.ts`, `src/app/lib/quest-actions.ts`, `src/app/lib/special-game-actions.ts`, `src/app/lib/personal-quest-actions.ts`, `src/lib/quest-validation.ts`, `src/lib/randomizer-players.ts`, `src/lib/special-game-permissions.ts`
+  * **Componentes:** `src/components/game/ActivePauseVotingBanner.tsx`, `src/components/game/ActivePauseVotingToast.tsx`, `src/components/game/GameCard.tsx`, `src/components/game/HltbBadge.tsx`, `src/components/game/PersonalQuestHub.tsx`, `src/components/game/RandomizerClient.tsx`, `src/components/game/SpecialReleaseBadge.tsx` e `src/components/game/randomizer/*` (`RandomizerDisplayBox.tsx`, `RandomizerHeader.tsx`, `RandomizerNominations.tsx`, `RandomizerRollOverlay.tsx`, `RandomizerSpecialGameCard.tsx`, `ThemedEmblemIcon.tsx`, `types.ts`)
+* **Modelos & Enums Prisma:** `Pool`, `PoolEntry`, `PoolStatus`, `Game`, `GameProgress`, `SpecialGameProposal`, `SpecialGameVote`, `ProposalStatus`.
+* **Testes Relacionados:**
+  * `tests/randomizer.spec.ts`, `tests/randomizer-guild-isolation.spec.ts`, `tests/randomizer-igdb-id.spec.ts`
+  * `tests/api-pools-draw.spec.ts`, `tests/pools-api-security.spec.ts`, `tests/special-game-voting.spec.ts`
+  * `tests/personal-quests-flow.spec.ts`, `tests/game-progress-quest-type-isolation.spec.ts`
+  * `tests/quest-eligibility.spec.ts`, `tests/quest-progress-validation.spec.ts`
+  * `tests/race-conditions-concurrency.spec.ts`, `tests/ai-hltb-batch.spec.ts`, `tests/past-incomplete-games-isolation.spec.ts`
+* **Fronteiras:** Lê regras da guilda em M2; ao iniciar/concluir quests, aciona recálculo de XP em M7/M2 e alimenta M4 (Notice Board), M5 (Dashboard) e M6 (Histórico).
+* **Checklist de Riscos Específicos:**
+  * Race conditions em sorteio, `saveSelections`, criação de proposta especial e votação concorrente (`FOR UPDATE` dentro da `$transaction`).
+  * Isolamento estrito de `guild_id` em pools, propostas e elegibilidade de jogos anteriores.
+  * Isolamento de `GameProgress.quest_type` entre quests da guilda e quests pessoais (evitar colisão com `Game.quest_type`).
+  * Validação de limites de batch e rate-limit em `/api/ai/hltb`, `/api/igdb` e `/api/pools`.
+
+---
+
+### M4 — Notice Board (Mural de Contratos por IA)
+* **Escopo Funcional:** Geração via Gemini de contratos de campanha sequenciais (`CampaignContract`) para o jogo ativo, controle de tokens/cooldown de IA do usuário, progressão linear (`LOCKED` → `AVAILABLE` → `COMPLETED`) sincronizada com `GameProgress` e conclusão automática ao atingir 100%.
+* **Arquivos do Módulo:**
+  * **Rotas:** `src/app/(main)/board/page.tsx`
+  * **Actions, Services & Utils:** `src/app/lib/notice-board-actions.ts`, `src/services/notice-board-service.ts`, `src/services/notice-board-progression.ts`, `src/lib/notice-board-utils.ts`
+  * **Componentes:** `src/components/contracts/NoticeBoardMuralClient.tsx`
+* **Modelos & Enums Prisma:** `CampaignContract`, `CampaignContractProgress`, `ContractStatus` (`LOCKED`, `AVAILABLE`, `COMPLETED`, `FAILED`) e campos em `User` (`notice_board_tokens`, `last_token_reset`, `ai_cooldown_until`).
+* **Testes Relacionados:**
+  * `tests/notice-board-multiuser.spec.ts`
+  * `tests/notice-board-mural-fixes.spec.ts`
+  * `tests/notice-board-rate-limiting.spec.ts`
+* **Fronteiras:** Consome `gemini.ts` (M0) e jogos ativos de M3; atualiza `GameProgress` (lido por M5 e M7).
+* **Checklist de Riscos Específicos:**
+  * Reserva atômica de `notice_board_tokens` antes da chamada de IA e estorno seguro em falhas ou colisões `P2002`.
+  * Cálculo cumulativo de progresso (`[0, 100]`) sem soma duplicada e isolamento por usuário.
+  * Autorização de ações administrativas (`clearNoticeBoardAction`) e proteção contra abuso de prompts/JSON inválido do Gemini.
+
+---
+
+### M5 — Dashboard Central & Hub da Guilda
+* **Escopo Funcional:** Página inicial autenticada agregando Main Quest e Side Quest ativas, barras de progresso rápido, estatísticas consolidadas, Leaderboard comparativo, atividades recentes, radar da guilda, status de membros, onboarding e alertas de promoções monitoradas.
+* **Arquivos do Módulo:**
+  * **Rotas:** `src/app/(main)/page.tsx`
+  * **Data Loaders:** `src/app/lib/data.ts`
+  * **Componentes (`src/components/dashboard/*`):** `ActiveQuestHero.tsx`, `GuildDashboardWidget.tsx`, `GuildOnboardingBanner.tsx`, `GuildRadarWidget.tsx`, `GuildStatusCard.tsx`, `Leaderboard.tsx`, `RecentGames.tsx`, `SideQuestBar.tsx`, `StatsGrid.tsx`, `TrackedDealsAlert.tsx`, `UserProfileWidget.tsx`
+  * **Ponto de Atenção / Limpeza:** `src/app/api/leaderboard` (diretório vazio sem `route.ts` — verificar e remover no audit de M5).
+* **Modelos & Enums Prisma:** Consultas de leitura em `GameProgress`, `Pool`, `Review`, `Game`, `User`, `Guild`, `GuildMember`, `UserTrackedDeal`.
+* **Testes Relacionados:**
+  * `tests/dashboard.spec.ts`
+  * `tests/dashboard-profile-query.spec.ts`
+* **Fronteiras:** Módulo essencialmente agregador/leitor que consolida dados de M2, M3, M6, M7 e M8.
+* **Checklist de Riscos Específicos:**
+  * Queries N+1, waterfall de Server Components ou overfetching no SSR de `page.tsx` e `data.ts`.
+  * Vazamento de dados entre guildas no feed recente, stats ou leaderboard.
+  * Conformidade Dual-Paradigm (`lg` 4x1 vs mobile tátil) e regra anti-microtexto (`text-xs` mínimo em badges, `text-sm sm:text-base` em títulos/métricas).
+  * `[BY DESIGN]` Preservar `ORDER BY RANDOM()` no dashboard sem sinalizar como bug.
+
+---
+
+### M6 — Reviews & Histórico de Quests
+* **Escopo Funcional:** Criação, edição e listagem de reviews (nota, dificuldade, horas reais, texto e galeria de screenshots), além do arquivo histórico de quests concluídas/dropadas com filtros por ano/tipo/status e retomada de jogos dropados (`resumeDroppedQuest` / `joinQuest`).
+* **Arquivos do Módulo:**
+  * **Rotas:** `src/app/(main)/reviews/page.tsx`, `src/app/(main)/quests/page.tsx`
+  * **Actions:** `src/app/lib/review-actions.ts`, `src/app/lib/history-actions.ts`
+  * **Componentes Reviews (`src/components/reviews/*`):** `AddReviewModal.tsx`, `EditReviewModal.tsx`, `ReviewCard.tsx`, `ReviewsClient.tsx`
+  * **Componentes Histórico (`src/components/history/*`):** `HistoryClient.tsx`, `QuestHistoryCard.tsx`
+* **Modelos & Enums Prisma:** `Review`, `GameProgress`, `Game`.
+* **Testes Relacionados:**
+  * `tests/reviews.spec.ts`, `tests/edit-review-sync.spec.ts`, `tests/review-upload-parallel.spec.ts`
+  * `tests/quest-history-guild-isolation.spec.ts`, `tests/join-quest-suggested.spec.ts`, `tests/resume-dropped-quest.spec.ts`
+* **Fronteiras:** Upload de screenshots usa `/api/upload` (M1); retomada de quest altera `GameProgress` consumido por M3/M5; conclusão/review sincronizam dados exibidos em M7 e M8.
+* **Checklist de Riscos Específicos:**
+  * Verificação de ownership em criação/edição/exclusão de reviews e limpeza de blobs órfãos em edição.
+  * Validação de faixas numéricas (`rating`, `difficulty`, `hours_played`) e URLs de `screenshots`.
+  * Isolamento por guilda nas consultas de histórico e prevenção de conflito de slots ao retomar quests dropadas.
+
+---
+
+### M7 — Perfil, Gamificação Individual, Wardrobe & Hall of Fame
+* **Escopo Funcional:** Página de perfil público/pessoal, motor de XP e níveis individuais (`xp-engine.ts`), celebração de Level Up (modal, partículas e áudio Web Audio API), armário de cosméticos (`REWARDS_CATALOG`: títulos, molduras, banners com efeitos, temas globais), Hall of Fame com reivindicação de platinas e vitrine Top 3 All-Time / Top 3 do Ano.
+* **Arquivos do Módulo:**
+  * **Rotas:** `src/app/(main)/profile/page.tsx`, `src/app/(main)/profile/[identifier]/page.tsx`
+  * **Actions, Engine & Constants:** `src/app/lib/gamification-actions.ts`, `src/app/lib/xp-engine.ts`, `src/lib/constants/rewards.ts`
+  * **Componentes Gamification (`src/components/gamification/*`):** `LevelUpAudio.ts`, `LevelUpCelebrationListener.tsx`, `LevelUpCelebrationModal.tsx`, `LevelUpParticles.tsx`
+  * **Componentes Profile (`src/components/profile/*`):** `avatar-upload.tsx`, `banner-fx-overlay.tsx`, `favorite-games-module.tsx`, `hall-of-fame-gallery.tsx`, `rank-titles-switcher.tsx`, `rewards-customization-module.tsx`
+* **Modelos & Enums Prisma:** `User` (`xp_points`, `level`, `equipped_title`, `equipped_frame`, `equipped_banner`, `equipped_theme`, `favoriteGames`, `favoriteGamesYear`), `GameProgress` (`is_platinum`, `platinum_at`).
+* **Testes Relacionados:**
+  * `tests/profile.spec.ts`
+  * `tests/xp-gamification.spec.ts`
+  * `tests/level-up-celebration.spec.ts`
+* **Fronteiras:** Recebe eventos de conclusão de M3/M4 e atualiza tema global consumido por M0 (`theme-provider.tsx`). *(Nota: edição de favoritos e avatar interage com `user-actions.ts` de M1).*
+* **Checklist de Riscos Específicos:**
+  * Validação server-side de `requiredLevel` ao equipar título, moldura, banner ou tema (nunca confiar apenas na UI).
+  * Consistência matemática de XP/nível e recálculo idempotente ao alternar `is_platinum`.
+  * Isolamento de `quest_type` ao adicionar jogos favoritos (não sobrescrever quests ativas).
+  * Memory leaks em `AudioContext` (`LevelUpAudio.ts`), timers/animations de partículas e efeitos de banner em mobile.
+
+---
+
+### M8 — Deals Tracker, Comparador Steam & Deal Oracle
+* **Escopo Funcional:** Monitoramento de ofertas e comparador Steam Family (USD vs BRL com câmbio real e fallback), integração com IsThereAnyDeal (ITAD) e Steam Storefront, catálogo curado, contador de Steam Sales, rastreamento pessoal de desejos/jogos possuídos/descartados e **Deal Oracle** (recomendações personalizadas por IA baseadas no histórico e gosto do jogador).
+* **Arquivos do Módulo:**
+  * **Rotas:** `src/app/(main)/deals/page.tsx`
+  * **APIs:** `src/app/api/deals/compare/route.ts`, `src/app/api/deals/favorites/route.ts`, `src/app/api/deals/featured/route.ts`, `src/app/api/deals/oracle/route.ts`, `src/app/api/deals/oracle/dismiss/route.ts`, `src/app/api/deals/owned/route.ts`, `src/app/api/deals/reviews/route.ts`, `src/app/api/deals/search/route.ts`, `src/app/api/deals/tracked/route.ts`
+  * **Services, Constants & Types:** `src/services/deals/curatedGames.ts`, `src/services/deals/currencyService.ts`, `src/services/deals/dealComparator.ts`, `src/services/deals/dealsCache.ts`, `src/services/deals/dealsOracleService.ts`, `src/services/deals/dealsService.ts`, `src/services/deals/itadClient.ts`, `src/services/deals/steamStoreClient.ts`, `src/lib/constants/steam-sales.ts`, `src/types/deals.ts`
+  * **Componentes (`src/components/deals/*`):** `DealComparisonCard.tsx`, `DealOracleSection.tsx`, `DealsContainer.tsx`, `DealsSearch.tsx`, `DealsSkeleton.tsx`, `SteamSaleCountdownCard.tsx`, `TopDealsCarousel.tsx`
+* **Modelos & Enums Prisma:** `UserTrackedDeal`, `UserDismissedDeal`, `UserOwnedDeal`, `UserOracleRecommendation`.
+* **Testes Relacionados:**
+  * `tests/deals-batch-payload-security.spec.ts`, `tests/deals-curated-pool.spec.ts`
+  * `tests/deals-filtering-and-atl.spec.ts`, `tests/deals-oracle.spec.ts`
+  * `tests/deals-steam-reviews.spec.ts`, `tests/deals-tracked-service.spec.ts`
+* **Fronteiras:** Consome Gemini (M0) no Deal Oracle e sessão (M1); expõe `UserTrackedDeal` para o alerta `TrackedDealsAlert` em M5.
+* **Checklist de Riscos Específicos:**
+  * Limites de tamanho de payload e validação de input em rotas batch (`compare`, `reviews`, `search`).
+  * Prevenção de SSRF e timeouts/circuit-breaking nas chamadas externas (Steam, ITAD, AwesomeAPI).
+  * Crescimento ilimitado de `dealsCache.ts` em memória (TTL e eviction).
+  * Autorização por `user_id` em `tracked`, `owned`, `dismiss` e `oracle`.
+  * Legibilidade tipográfica de preços BRL/USD (`text-sm sm:text-base font-black`) e ausência de microtexto (`< 12px`) nos cards.
+
+---
+
+## 🛡️ Protocolo de Auditoria Módulo a Módulo
+
+### Os 5 Pilares Obrigatórios de Toda Auditoria
+1. **Segurança (OWASP 2025 & Multi-Tenancy):** autenticação, autorização, RBAC, isolamento de `guild_id`/`user_id`, validação/sanitização de inputs, proteção de rotas/APIs e segredos.
+2. **Regras de Negócio, Integridade de Dados & Concorrência:** invariantes do domínio, locks pessimistas, transações atômicas, prevenção de TOCTOU e consistência de estados no Prisma.
+3. **Performance, Queries Prisma & Memory Leaks:** N+1, índices faltantes, payloads grandes, caches em memória sem TTL, listeners/timers/Web Audio não limpos.
+4. **UX/UI, Acessibilidade & Regras do `GEMINI.md`:** Dual-Paradigm (Desktop `lg` 4x1 vs Mobile tátil), política anti-microtexto (mínimo `text-xs` em badges, `text-sm sm:text-base` em títulos/métricas), acessibilidade e respeito à exceção oficial da marca (`#bd0df2` Cyberpunk Neon).
+5. **Clean Code, Tipagem TypeScript & Cobertura de Testes:** duplicação de lógica, `any` implícito/explícito, tratamento de erros silencioso e lacunas nos specs do módulo.
+
+### Regras de Economia de Tokens (Token Budget)
+- **1 módulo por conversa nova:** nunca auditar 2+ módulos no mesmo contexto se o módulo for médio/grande.
+- **Leitura estrita por escopo:** ler apenas os arquivos listados no módulo alvo + o trecho relevante de `prisma/schema.prisma`. Não varrer `src/` inteiro.
+- **Respeitar itens `[BY DESIGN]`:** não gastar tokens nem reportar falsos positivos sobre a paleta `#bd0df2` (exceção oficial em `GEMINI.md`) ou `ORDER BY RANDOM()` no Dashboard.
+- **Validação focada:** rodar `npx tsc --noEmit` e apenas os arquivos `.spec.ts` listados no módulo.
+- **Persistência:** salvar o relatório em `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}.md` (criando a pasta da data do audit) e atualizar a tabela **Tracker de Auditorias** neste arquivo.
+
+---
+
+## 📋 Template de Prompt para Iniciar um Audit Modular
+
+Copie e cole em uma **nova conversa**, substituindo `[M3]` pelo módulo desejado e `YYYY-MM-DD` pela data atual:
+
+```markdown
+Quero fazer uma **auditoria completa do módulo [M3]** seguindo estritamente o protocolo definido em @docs/audits/MODULOS_E_AUDITORIA.md.
+
+Regras da sessão:
+1. Leia apenas @docs/audits/MODULOS_E_AUDITORIA.md (seção do módulo [M3]), os arquivos listados nele e os respectivos modelos em @prisma/schema.prisma. Não faça varredura global do repositório.
+2. Audite os 5 pilares obrigatórios (Segurança, Regras de Negócio/Concorrência, Performance/Queries, UX/UI conforme GEMINI.md, Clean Code/Testes).
+3. Respeite os itens [BY DESIGN] (exceção Cyberpunk Neon #bd0df2 e ORDER BY RANDOM() no Dashboard).
+4. Execute `npx tsc --noEmit` e apenas os testes listados para o módulo [M3].
+5. Gere o relatório estruturado em `docs/audits/YYYY-MM-DD/` (ex.: `audit-M3-randomizer.md`) com severidades (Crítico, Alto, Médio, Baixo) e plano de correção objetivo, sem editar código ainda.
+```

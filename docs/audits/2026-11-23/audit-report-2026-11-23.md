@@ -10,7 +10,7 @@
 
 ## 📋 Status da Auditoria Anterior (06/11/2026)
 
-Todos os itens pendentes de `docs/reports/audit-report-2026.md` foram verificados:
+Todos os itens pendentes de `docs/audits/2026-11-06/audit-report-2026.md` foram verificados:
 - ✅ **1.1 Injeção em Guilda dos Fundadores (`src/app/lib/actions.ts`)** — Corrigido.
 - ✅ **1.2 Fallback de Fundadores em `getRandomizerStatus` (`src/app/lib/quest-actions.ts`)** — Corrigido *(porém restou um fallback residual em `pool-actions.ts:57-65`, documentado abaixo)*.
 - ✅ **1.3 Filtro Hardcoded no Histórico (`src/app/lib/history-actions.ts`)** — Corrigido.
@@ -32,20 +32,29 @@ Todos os itens pendentes de `docs/reports/audit-report-2026.md` foram verificado
 
 ## 🚨 1. Bugs Críticos & Erros de Lógica
 
-### 1.1 Barra de Progresso do Notice Board Soma Porcentagens Cumulativas (>100%) e Auto-Scroll Quebrado
+### 1.1 [RESOLVIDO] Barra de Progresso do Notice Board Soma Porcentagens Cumulativas (>100%) e Auto-Scroll Quebrado
 * **Arquivo:** [`src/components/contracts/NoticeBoardMuralClient.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/contracts/NoticeBoardMuralClient.tsx#L105)
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/notice-board-mural-fixes.spec.ts`)
 * **Severidade:** 🔴 **Crítica (Bug Funcional Visível ao Usuário)**
-* **Detalhes:**
+* **Solução Aplicada:**
+  - Criado helper puro `calculateCampaignProgressPercentage()` em [`src/lib/notice-board-utils.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/notice-board-utils.ts) calculando o maior marco cumulativo concluído (`[0, 100]`, isolado por `currentUserId`).
+  - Alinhado o atributo do card para `data-active-card` (correspondendo ao `querySelector` do auto-scroll) e removido o prefixo `+` do badge `{contract.progress_percentage}% Total`.
+  - Separada a prop `canClearContracts` (`isRandomizerPlayer(userEmail)`) em [`src/app/(main)/board/page.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/(main)/board/page.tsx) para ocultar "Clear Contracts" de membros comuns.
+* **Detalhes (Original):**
   1. **Cálculo de Progresso Incorreto (L228–231):** Cada `CampaignContract.progress_percentage` armazena a porcentagem **cumulativa** (ex.: `25, 50, 75, 100` em `notice-board-actions.ts:199-202`). Porém o componente **soma** os valores dos contratos concluídos com `.reduce((acc, c) => acc + c.progress_percentage, 0)`, resultando em `25 + 50 + 75 + 100 = 250%` (ou até `449%` em trilhas de 8 contratos). Deveria usar `Math.max(0, ...completedPercentages)`.
   2. **Seletor de Auto-Centralização Quebrado (L105 vs L397):** O `useEffect` busca `container.querySelector('[data-active-card="true"]')`, mas o card renderiza `data-active={isAvailable ? "true" : "false"}`. A divergência de nome de atributo impede que o scroll horizontal centralize o contrato ativo.
   3. **Botão "Clear Contracts" Exibido para Membros Comuns (L326):** Renderizado para qualquer `isPlayer` (qualquer membro da guilda), enquanto a Server Action `clearNoticeBoardAction` rejeita todos exceto `isRandomizerPlayer(email)`.
 
 ---
 
-### 1.2 Corrupção de `quest_type` Compartilhado Quebra Quests Pessoais e Limites de Slot
+### 1.2 [RESOLVIDO] Corrupção de `quest_type` Compartilhado Quebra Quests Pessoais e Limites de Slot
 * **Arquivos:** [`src/app/lib/personal-quest-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/personal-quest-actions.ts#L105-L168), [`src/app/lib/user-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/user-actions.ts#L155-L163)
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/game-progress-quest-type-isolation.spec.ts`)
 * **Severidade:** 🔴 **Crítica (Integridade de Dados & Regra de Negócio)**
-* **Detalhes:**
+* **Solução Aplicada:**
+  - Adicionada coluna `quest_type QuestType?` + índice composto `@@index([user_id, status, quest_type])` em `GameProgress` ([`prisma/schema.prisma`](file:///c:/Users/mathe/Desktop/gamers-aposentados/prisma/schema.prisma)) com migration SQL e backfill ([`20261201110000_add_quest_type_to_game_progress`](file:///c:/Users/mathe/Desktop/gamers-aposentados/prisma/migrations/20261201110000_add_quest_type_to_game_progress/migration.sql)).
+  - Criados `resolveProgressQuestType()` e `buildProgressQuestTypeWhere()` em [`src/lib/quest-validation.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/quest-validation.ts) e propagados em Quests Pessoais, Pools, Special Games, `resumeDroppedQuest`, Dashboard (`/`), Notice Board (`/board`), Perfil (`/profile`), Histórico e Motores de XP (individual e guilda).
+* **Detalhes (Original):**
   - `Game.quest_type` vive na tabela global `games` (com `igdb_id @unique`), e `setFavoriteGamesBase` (`user-actions.ts:160`) cria todo jogo favoritado com `quest_type: "SIDE_QUEST"`.
   - Se um usuário escolhe esse jogo como **Main Quest pessoal** (`setPersonalActiveQuest` / `rollPersonalQuest`):
     1. A trava (L105–118) verifica se há `GameProgress` ativo com `game.quest_type === "MAIN_QUEST"` → encontra 0.
@@ -54,13 +63,18 @@ Todos os itens pendentes de `docs/reports/audit-report-2026.md` foram verificado
 
 ---
 
-### 1.3 Race Conditions em Operações Críticas (Potes Duplicados, Votos Concorrentes e Gasto Negativo de Tokens de IA)
+### 1.3 [RESOLVIDO] Race Conditions em Operações Críticas (Potes Duplicados, Votos Concorrentes e Gasto Negativo de Tokens de IA)
 * **Arquivos:**
-  - [`src/app/lib/special-game-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/special-game-actions.ts#L196-L414)
-  - [`src/app/lib/notice-board-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/notice-board-actions.ts#L31-L151)
-  - [`src/app/lib/pool-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/pool-actions.ts#L260-L286)
+  - [`src/app/lib/special-game-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/special-game-actions.ts#L105-L450)
+  - [`src/app/lib/notice-board-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/notice-board-actions.ts#L23-L190)
+  - [`src/app/lib/pool-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/pool-actions.ts#L258-L290)
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/race-conditions-concurrency.spec.ts`)
 * **Severidade:** 🔴 **Crítica (Concorrência & Consumo Indevido de API)**
-* **Detalhes:**
+* **Solução Aplicada:**
+  - `special-game-actions.ts`: Adicionado lock pessimista `FOR UPDATE` na guilda em `proposeSpecialGame` e na proposta em ambos os fluxos (aprovação/rejeição) de `voteSpecialGameProposal`, além de revalidação de quest ativa dentro da transação antes de aceitar.
+  - `notice-board-actions.ts`: Reserva atômica de 1 token via `updateMany` (`notice_board_tokens > 0` e sem cooldown) **antes** da chamada de IA, com estorno automático (`increment: 1`) em caso de erro ou colisão concorrente `P2002` (retornando `{ success: true, cached: true }`).
+  - `pool-actions.ts`: Adicionado lock pessimista `SELECT id FROM guilds ... FOR UPDATE` em `saveSelections` antes do `findFirst`/`create` do pote `OPEN`.
+* **Detalhes (Original):**
   1. **`voteSpecialGameProposal` (`special-game-actions.ts:196-414`):** Valida `proposal.status !== "PENDING"` **fora** da `$transaction` e não aplica lock pessimista (`SELECT ... FOR UPDATE`). Dois votos simultâneos atingem quórum em paralelo e criam **duas `Pool` fechadas duplicadas** para a mesma proposta. Além disso, nunca revalida `getRandomizerStatus` dentro da transação (pode ativar um jogo especial mesmo se um sorteio regular acabou de travar a categoria). `proposeSpecialGame` (L106–151) também sofre de TOCTOU, permitindo múltiplas propostas `PENDING` simultâneas.
   2. **`generateNoticeBoardAction` (`notice-board-actions.ts:31-151`):** Verifica `currentTokens <= 0` **antes** da chamada lenta de IA (`generateContractsForGame`, ~5–15s) e só executa `notice_board_tokens: { decrement: 1 }` **depois**. Um usuário com 1 token pode disparar 10 requisições paralelas para jogos distintos, consumindo 10 gerações pagas de Gemini e deixando `notice_board_tokens` negativo (`-9`). Duas requisições simultâneas para o mesmo `gameId` também pagam duas vezes à IA antes de a segunda falhar com `P2002` em `@@unique([game_id, sequence_order])`.
   3. **`saveSelections` (`pool-actions.ts:260-286`):** O lock `SELECT ... FOR UPDATE` ocorre **após** `findFirst` + `create`. Dois membros salvando seleções ao mesmo tempo quando ainda não existe pote `OPEN` criam **dois potes `OPEN` duplicados** para o mesmo `(guild_id, type)`.

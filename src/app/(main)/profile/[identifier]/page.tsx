@@ -11,6 +11,7 @@ import { RewardsCustomizationModule } from "@/components/profile/rewards-customi
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { TitleBadge } from "@/components/ui/title-badge";
 import { calculateLevelFromXP, getRankTierDetails } from "@/app/lib/xp-engine";
+import { resolveProgressQuestType } from "@/lib/quest-validation";
 import { REWARDS_CATALOG } from "@/lib/constants/rewards";
 import { BannerFxOverlay } from "@/components/profile/banner-fx-overlay";
 import { cn } from "@/lib/utils";
@@ -70,7 +71,7 @@ export default async function ProfilePage({ params }: ProfilePageProps) {
         gameId: p.game_id,
         title: p.game.title,
         coverUrl: p.game.cover_url,
-        questType: p.game.quest_type,
+        questType: resolveProgressQuestType(p),
         hltbTime: p.game.hltb_time,
         completedAt: p.end_date || p.updated_at,
         isPlatinum: p.is_platinum,

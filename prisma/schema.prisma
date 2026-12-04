@@ -170,6 +170,7 @@ model GameProgress {
 
   status              GameStatus @default(SUGGESTED) // O status agora é individual
   progress_percentage Int        @default(0) // De 0 a 100
+  quest_type          QuestType? // Categoria específica desta jornada para o usuário (fallback: game.quest_type)
 
   start_date DateTime? // Quando este usuário começou
   end_date   DateTime? // Quando completou ou dropou
@@ -184,6 +185,7 @@ model GameProgress {
   @@unique([user_id, game_id])
   @@index([user_id, status])
   @@index([game_id, status])
+  @@index([user_id, status, quest_type])
   @@map("game_progress")
 }
 

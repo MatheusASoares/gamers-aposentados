@@ -15,6 +15,10 @@ import { ActivePauseVotingToast } from "@/components/game/ActivePauseVotingToast
 import { GuildRadarWidget } from "@/components/dashboard/GuildRadarWidget";
 
 import { getActiveGuild, getGuildStats, getOtherGuildsRadar } from "@/app/lib/guild-actions";
+import {
+    resolveProgressQuestType,
+    buildProgressQuestTypeWhere,
+} from "@/lib/quest-validation";
 
 export default async function DashboardPage() {
     const session = await auth();
@@ -176,7 +180,7 @@ export default async function DashboardPage() {
                   where: {
                       user_id: userId,
                       status: "ACTIVE",
-                      game: { quest_type: "MAIN_QUEST" },
+                      ...buildProgressQuestTypeWhere("MAIN_QUEST"),
                   },
                   orderBy: { updated_at: "desc" },
                   include: { game: { include: { nominator: true } } },
@@ -187,7 +191,7 @@ export default async function DashboardPage() {
                   where: {
                       user_id: userId,
                       status: "ACTIVE",
-                      game: { quest_type: "SIDE_QUEST" },
+                      ...buildProgressQuestTypeWhere("SIDE_QUEST"),
                   },
                   orderBy: { updated_at: "desc" },
                   include: { game: { include: { nominator: true } } },
@@ -271,7 +275,7 @@ export default async function DashboardPage() {
                     id: p.game.id,
                     title: p.game.title,
                     cover_url: p.game.cover_url,
-                    quest_type: p.game.quest_type,
+                    quest_type: resolveProgressQuestType(p),
                 },
                 user: { id: p.user.id, name: p.user.name, username: p.user.username },
             })),
@@ -284,7 +288,7 @@ export default async function DashboardPage() {
                     id: p.game.id,
                     title: p.game.title,
                     cover_url: p.game.cover_url,
-                    quest_type: p.game.quest_type,
+                    quest_type: resolveProgressQuestType(p),
                 },
                 user: { id: p.user.id, name: p.user.name, username: p.user.username },
                 progress_percentage: p.progress_percentage,
@@ -298,7 +302,7 @@ export default async function DashboardPage() {
                     id: p.game.id,
                     title: p.game.title,
                     cover_url: p.game.cover_url,
-                    quest_type: p.game.quest_type,
+                    quest_type: resolveProgressQuestType(p),
                 },
                 user: { id: p.user.id, name: p.user.name, username: p.user.username },
             })),
@@ -326,8 +330,12 @@ export default async function DashboardPage() {
         const image = user.image || null;
 
         const userCompleted = completedProgresses.filter((p) => p.user_id === user.id);
-        const goldMedals = userCompleted.filter((p) => p.game.quest_type === "MAIN_QUEST").length;
-        const silverMedals = userCompleted.filter((p) => p.game.quest_type === "SIDE_QUEST").length;
+        const goldMedals = userCompleted.filter(
+            (p) => resolveProgressQuestType(p) === "MAIN_QUEST",
+        ).length;
+        const silverMedals = userCompleted.filter(
+            (p) => resolveProgressQuestType(p) === "SIDE_QUEST",
+        ).length;
 
         return {
             id: user.id,
@@ -399,8 +407,12 @@ export default async function DashboardPage() {
             : [];
 
     const allMembersStats = allDbUsers.map((u) => {
-        const gold = u.gameProgress.filter((p) => p.game.quest_type === "MAIN_QUEST").length;
-        const silver = u.gameProgress.filter((p) => p.game.quest_type === "SIDE_QUEST").length;
+        const gold = u.gameProgress.filter(
+            (p) => resolveProgressQuestType(p) === "MAIN_QUEST",
+        ).length;
+        const silver = u.gameProgress.filter(
+            (p) => resolveProgressQuestType(p) === "SIDE_QUEST",
+        ).length;
         const platinums = u.gameProgress.filter((p) => p.is_platinum).length;
         return {
             id: u.id,

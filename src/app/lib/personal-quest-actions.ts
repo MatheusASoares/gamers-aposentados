@@ -4,6 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 import { revalidatePath } from "next/cache";
 import { QuestType } from "@prisma/client";
+import {
+    resolveProgressQuestType,
+    buildProgressQuestTypeWhere,
+} from "@/lib/quest-validation";
 
 export interface PersonalGameInput {
     title: string;
@@ -54,8 +58,12 @@ export async function getUserPersonalActiveQuests(userId?: string): Promise<{
             },
         });
 
-        const mainProgress = activeProgresses.find((p) => p.game.quest_type === "MAIN_QUEST");
-        const sideProgress = activeProgresses.find((p) => p.game.quest_type === "SIDE_QUEST");
+        const mainProgress = activeProgresses.find(
+            (p) => resolveProgressQuestType(p) === "MAIN_QUEST",
+        );
+        const sideProgress = activeProgresses.find(
+            (p) => resolveProgressQuestType(p) === "SIDE_QUEST",
+        );
 
         return {
             activeMain: mainProgress
@@ -106,7 +114,7 @@ export async function setPersonalActiveQuest(data: PersonalGameInput) {
                 where: {
                     user_id: session.user.id,
                     status: "ACTIVE",
-                    game: { quest_type: data.quest_type },
+                    ...buildProgressQuestTypeWhere(data.quest_type),
                 },
                 include: { game: true },
             });
@@ -156,12 +164,14 @@ export async function setPersonalActiveQuest(data: PersonalGameInput) {
                 },
                 update: {
                     status: "ACTIVE",
+                    quest_type: data.quest_type,
                     end_date: null,
                 },
                 create: {
                     user_id: session.user.id,
                     game_id: game.id,
                     status: "ACTIVE",
+                    quest_type: data.quest_type,
                     progress_percentage: 0,
                     start_date: new Date(),
                 },
@@ -209,7 +219,7 @@ export async function rollPersonalQuest(
                 where: {
                     user_id: session.user.id,
                     status: "ACTIVE",
-                    game: { quest_type: questType },
+                    ...buildProgressQuestTypeWhere(questType),
                 },
                 include: { game: true },
             });
@@ -263,12 +273,14 @@ export async function rollPersonalQuest(
                 },
                 update: {
                     status: "ACTIVE",
+                    quest_type: questType,
                     end_date: null,
                 },
                 create: {
                     user_id: session.user.id,
                     game_id: game.id,
                     status: "ACTIVE",
+                    quest_type: questType,
                     progress_percentage: 0,
                     start_date: new Date(),
                 },
