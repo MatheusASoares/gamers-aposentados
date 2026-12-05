@@ -9,6 +9,7 @@ import {
   recalculateUserXPAndLevel as recalculateUserXPAndLevelLogic,
   recalculateAllUsersXPAndLevel,
 } from "@/app/lib/xp-engine";
+import { recalculateUserGuildsXPAndLevel } from "@/app/lib/guild-gamification-actions";
 
 export async function recalculateUserXPAndLevel(userId: string) {
   return recalculateUserXPAndLevelLogic(userId);
@@ -48,21 +49,10 @@ export async function claimPlatinumBonus(progressId: string): Promise<{ success:
     });
 
     await recalculateUserXPAndLevel(session.user.id);
-
-    try {
-      const { getActiveGuild } = await import("@/app/lib/guild-actions");
-      const { recalculateGuildXPAndLevel } = await import("@/app/lib/guild-gamification-actions");
-      const activeGuild = await getActiveGuild();
-      if (activeGuild?.id) {
-        await recalculateGuildXPAndLevel(activeGuild.id);
-      }
-    } catch {
-      // Fallback
-    }
+    await recalculateUserGuildsXPAndLevel(session.user.id);
 
     revalidatePath("/");
     revalidatePath("/profile");
-    revalidatePath("/dashboard");
     revalidatePath("/quests");
     revalidatePath("/guild");
     return { success: true };
@@ -221,7 +211,7 @@ export async function runBackfillXP(): Promise<{ success: boolean; count?: numbe
     try {
       revalidatePath("/");
       revalidatePath("/profile");
-      revalidatePath("/leaderboard");
+      revalidatePath("/guild");
     } catch {
       // Ignored outside Next.js request context (e.g. scripts/CLI)
     }

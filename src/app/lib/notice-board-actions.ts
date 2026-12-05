@@ -8,6 +8,7 @@ import { isRandomizerPlayer, RANDOMIZER_PLAYER_EMAILS } from "@/lib/randomizer-p
 import { isGuildMaster } from "@/lib/permissions";
 import { generateContractsForGame } from "@/services/notice-board-service";
 import { recalculateUserXPAndLevel } from "@/app/lib/gamification-actions";
+import { recalculateGuildsXPForUsers, recalculateUserGuildsXPAndLevel } from "@/app/lib/guild-gamification-actions";
 import { ensureUserContractProgress } from "@/services/notice-board-progression";
 import { getActiveGuild } from "@/app/lib/guild-actions";
 
@@ -39,9 +40,8 @@ export async function generateNoticeBoardAction(gameId: string) {
 
         if (existingContracts.length > 0) {
             await ensureUserContractProgress(session.user.id, gameId);
-            revalidatePath("/dashboard");
+            revalidatePath("/");
             revalidatePath("/board");
-            revalidatePath(`/games/${gameId}`);
             return { success: true, cached: true };
         }
 
@@ -164,9 +164,8 @@ export async function generateNoticeBoardAction(gameId: string) {
             }
         });
 
-        revalidatePath("/dashboard");
+        revalidatePath("/");
         revalidatePath("/board");
-        revalidatePath(`/games/${gameId}`);
         return { success: true };
     } catch (err: unknown) {
         // Estorno automático do token reservado se a IA falhar ou se houver colisão concorrente
@@ -184,9 +183,8 @@ export async function generateNoticeBoardAction(gameId: string) {
         // Recuperação graciosa em caso de geração simultânea do mesmo jogo (P2002)
         if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
             await ensureUserContractProgress(session.user.id, gameId);
-            revalidatePath("/dashboard");
+            revalidatePath("/");
             revalidatePath("/board");
-            revalidatePath(`/games/${gameId}`);
             return { success: true, cached: true };
         }
 
@@ -223,7 +221,7 @@ export async function generateManualNoticeBoardAction(gameId: string) {
 
         if (existingContracts.length > 0) {
             await ensureUserContractProgress(session.user.id, gameId);
-            revalidatePath("/dashboard");
+            revalidatePath("/");
             revalidatePath("/board");
             return { success: true, cached: true };
         }
@@ -262,9 +260,8 @@ export async function generateManualNoticeBoardAction(gameId: string) {
             });
         });
 
-        revalidatePath("/dashboard");
+        revalidatePath("/");
         revalidatePath("/board");
-        revalidatePath(`/games/${gameId}`);
         return { success: true };
     } catch (error) {
         console.error("Erro em generateManualNoticeBoardAction:", error);
@@ -284,18 +281,47 @@ export async function clearNoticeBoardAction(gameId: string) {
     }
 
     try {
-        await prisma.campaignContract.deleteMany({
-            where: { game_id: gameId },
+        const affectedProgresses = await prisma.campaignContractProgress.findMany({
+            where: {
+                status: "COMPLETED",
+                contract: { game_id: gameId },
+            },
+            select: { user_id: true },
+            distinct: ["user_id"],
+        });
+        const affectedUserIds = affectedProgresses.map((p) => p.user_id);
+
+        const activeGuild = await getActiveGuild();
+        const targetActiveUserIds =
+            activeGuild && activeGuild.members.length > 0
+                ? activeGuild.members.map((m) => m.userId)
+                : [session.user.id];
+
+        await prisma.$transaction(async (tx) => {
+            await tx.campaignContract.deleteMany({
+                where: { game_id: gameId },
+            });
+
+            // Reset progress_percentage to 0 only for ACTIVE quests of the active guild members
+            await tx.gameProgress.updateMany({
+                where: {
+                    game_id: gameId,
+                    status: "ACTIVE",
+                    user_id: { in: targetActiveUserIds },
+                },
+                data: { progress_percentage: 0 },
+            });
         });
 
-        // Reset progress_percentage to 0 for this game
-        await prisma.gameProgress.updateMany({
-            where: { game_id: gameId },
-            data: { progress_percentage: 0 },
-        });
+        if (affectedUserIds.length > 0) {
+            await recalculateGuildsXPForUsers(affectedUserIds);
+        }
 
-        revalidatePath("/dashboard");
-        revalidatePath(`/games/${gameId}`);
+        revalidatePath("/");
+        revalidatePath("/board");
+        revalidatePath("/quests");
+        revalidatePath("/profile");
+        revalidatePath("/guild");
         return { success: true };
     } catch (error) {
         console.error("Erro em clearNoticeBoardAction:", error);
@@ -377,14 +403,19 @@ export async function completeContractAction(contractProgressId: string) {
             });
 
             if (nextContract) {
-                await tx.campaignContractProgress.update({
+                await tx.campaignContractProgress.upsert({
                     where: {
                         user_id_contract_id: {
                             user_id: userId,
                             contract_id: nextContract.id,
                         },
                     },
-                    data: { status: "AVAILABLE" },
+                    update: { status: "AVAILABLE" },
+                    create: {
+                        user_id: userId,
+                        contract_id: nextContract.id,
+                        status: "AVAILABLE",
+                    },
                 });
             }
 
@@ -394,8 +425,13 @@ export async function completeContractAction(contractProgressId: string) {
         if (result.isGameFinished) {
             await recalculateUserXPAndLevel(userId);
         }
+        await recalculateUserGuildsXPAndLevel(userId);
 
-        revalidatePath("/dashboard");
+        revalidatePath("/");
+        revalidatePath("/board");
+        revalidatePath("/quests");
+        revalidatePath("/profile");
+        revalidatePath("/guild");
         return { success: true };
     } catch (error) {
         console.error("Erro em completeContractAction:", error);
@@ -437,6 +473,30 @@ export async function uncompleteContractAction(contractProgressId: string) {
 
             const gameId = currentProgress.contract.game_id;
             const currentOrder = currentProgress.contract.sequence_order;
+
+            // Trava LIFO: impedir desfazer contrato anterior enquanto houver posteriores concluídos
+            const laterCompleted = await tx.campaignContractProgress.findFirst({
+                where: {
+                    user_id: userId,
+                    status: "COMPLETED",
+                    contract: {
+                        game_id: gameId,
+                        sequence_order: { gt: currentOrder },
+                    },
+                },
+                include: {
+                    contract: { select: { sequence_order: true } },
+                },
+                orderBy: {
+                    contract: { sequence_order: "desc" },
+                },
+            });
+
+            if (laterCompleted) {
+                throw new Error(
+                    `Não é possível desfazer este contrato enquanto contratos posteriores (#${laterCompleted.contract.sequence_order}) estiverem concluídos. Desfaça os contratos posteriores primeiro.`,
+                );
+            }
 
             // 2. Colocar o contrato atual de volta como "AVAILABLE"
             await tx.campaignContractProgress.update({
@@ -524,8 +584,13 @@ export async function uncompleteContractAction(contractProgressId: string) {
         if (result.wasCompleted && !result.isStillFinished) {
             await recalculateUserXPAndLevel(userId);
         }
+        await recalculateUserGuildsXPAndLevel(userId);
 
-        revalidatePath("/dashboard");
+        revalidatePath("/");
+        revalidatePath("/board");
+        revalidatePath("/quests");
+        revalidatePath("/profile");
+        revalidatePath("/guild");
         return { success: true };
     } catch (error) {
         console.error("Erro em uncompleteContractAction:", error);

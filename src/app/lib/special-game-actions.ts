@@ -177,7 +177,6 @@ export async function proposeSpecialGame(
 
         revalidatePath("/randomizer");
         revalidatePath("/");
-        revalidatePath("/dashboard");
 
         return {
             success: true,
@@ -287,7 +286,6 @@ export async function voteSpecialGameProposal(proposalId: string, approved: bool
 
             revalidatePath("/randomizer");
             revalidatePath("/");
-            revalidatePath("/dashboard");
 
             return {
                 success: true,
@@ -507,7 +505,6 @@ export async function voteSpecialGameProposal(proposalId: string, approved: bool
 
         revalidatePath("/randomizer");
         revalidatePath("/");
-        revalidatePath("/dashboard");
 
         return {
             success: true,
@@ -568,7 +565,6 @@ export async function cancelSpecialGameProposal(proposalId: string) {
 
         revalidatePath("/randomizer");
         revalidatePath("/");
-        revalidatePath("/dashboard");
 
         return {
             success: true,

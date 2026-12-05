@@ -181,7 +181,6 @@ export async function setPersonalActiveQuest(data: PersonalGameInput) {
         });
 
         revalidatePath("/");
-        revalidatePath("/dashboard");
         revalidatePath("/randomizer");
         revalidatePath("/board");
         revalidatePath("/quests");
@@ -290,7 +289,6 @@ export async function rollPersonalQuest(
         });
 
         revalidatePath("/");
-        revalidatePath("/dashboard");
         revalidatePath("/randomizer");
         revalidatePath("/board");
         revalidatePath("/quests");

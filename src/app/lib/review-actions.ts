@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import { calculateReviewXP } from "./xp-engine";
 import { recalculateUserXPAndLevel } from "./gamification-actions";
+import { recalculateUserGuildsXPAndLevel } from "./guild-gamification-actions";
 import { isValidScreenshotUrl } from "@/lib/file-validation";
 
 const screenshotUrlSchema = z.string().refine(
@@ -80,8 +81,9 @@ export async function createReview(params: CreateReviewParams) {
 
         const xpBonus = calculateReviewXP({ reviewText, screenshots: validScreenshots });
         await recalculateUserXPAndLevel(userId);
+        await recalculateUserGuildsXPAndLevel(userId);
 
-        revalidatePath("/dashboard/reviews");
+        revalidatePath("/guild");
         revalidatePath("/reviews");
         revalidatePath("/profile");
         revalidatePath("/");
@@ -126,8 +128,9 @@ export async function deleteReview(reviewId: string) {
         });
 
         await recalculateUserXPAndLevel(session.user.id);
+        await recalculateUserGuildsXPAndLevel(session.user.id);
 
-        revalidatePath("/dashboard/reviews");
+        revalidatePath("/guild");
         revalidatePath("/reviews");
         revalidatePath("/profile");
         revalidatePath("/");
@@ -189,8 +192,9 @@ export async function updateReview(params: UpdateReviewParams) {
         });
 
         await recalculateUserXPAndLevel(session.user.id);
+        await recalculateUserGuildsXPAndLevel(session.user.id);
 
-        revalidatePath("/dashboard/reviews");
+        revalidatePath("/guild");
         revalidatePath("/reviews");
         revalidatePath("/profile");
         revalidatePath("/");

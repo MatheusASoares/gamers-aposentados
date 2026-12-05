@@ -544,7 +544,6 @@ export async function executeRoll(
         revalidatePath("/randomizer");
         revalidatePath("/");
         revalidatePath("/quests");
-        revalidatePath("/dashboard");
         revalidatePath("/board");
         return { success: true, ...result };
     } catch (error: unknown) {
@@ -789,7 +788,6 @@ export async function insertSpecialGame(
 
         revalidatePath("/randomizer");
         revalidatePath("/");
-        revalidatePath("/dashboard");
         return { success: true, ...result };
     } catch (error: unknown) {
         console.error("Error inserting special game:", error);

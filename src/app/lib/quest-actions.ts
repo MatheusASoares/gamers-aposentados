@@ -5,6 +5,7 @@ import { auth } from "@/auth";
 import { revalidatePath } from "next/cache";
 
 import { recalculateUserXPAndLevel } from "@/app/lib/gamification-actions";
+import { recalculateUserGuildsXPAndLevel } from "@/app/lib/guild-gamification-actions";
 import { ensureUserContractProgress } from "@/services/notice-board-progression";
 import {
     updateQuestProgressSchema,
@@ -60,23 +61,14 @@ export async function updateQuestProgress(
         });
 
         await recalculateUserXPAndLevel(session.user.id);
-
-        try {
-            const { getActiveGuild } = await import("@/app/lib/guild-actions");
-            const { recalculateGuildXPAndLevel } = await import("@/app/lib/guild-gamification-actions");
-            const activeGuild = await getActiveGuild();
-            if (activeGuild?.id) {
-                await recalculateGuildXPAndLevel(activeGuild.id);
-            }
-        } catch {
-            // Fallback
-        }
+        await recalculateUserGuildsXPAndLevel(session.user.id);
 
         revalidatePath("/");
         revalidatePath("/quests");
-        revalidatePath("/dashboard");
         revalidatePath("/reviews");
         revalidatePath("/guild");
+        revalidatePath("/profile");
+        revalidatePath("/board");
         return result;
     } catch (e: unknown) {
         console.error("Error updating progress:", e);
@@ -116,23 +108,14 @@ export async function completeQuest(gameId: string): Promise<{ success: boolean;
         });
 
         await recalculateUserXPAndLevel(session.user.id);
-
-        try {
-            const { getActiveGuild } = await import("@/app/lib/guild-actions");
-            const { recalculateGuildXPAndLevel } = await import("@/app/lib/guild-gamification-actions");
-            const activeGuild = await getActiveGuild();
-            if (activeGuild?.id) {
-                await recalculateGuildXPAndLevel(activeGuild.id);
-            }
-        } catch {
-            // Fallback
-        }
+        await recalculateUserGuildsXPAndLevel(session.user.id);
 
         revalidatePath("/");
         revalidatePath("/quests");
-        revalidatePath("/dashboard");
         revalidatePath("/reviews");
         revalidatePath("/guild");
+        revalidatePath("/profile");
+        revalidatePath("/board");
         return result;
     } catch (e: unknown) {
         console.error("Error completing quest:", e);
@@ -201,11 +184,14 @@ export async function dropQuest(gameId: string): Promise<{ success: boolean; err
         });
 
         await recalculateUserXPAndLevel(session.user.id);
+        await recalculateUserGuildsXPAndLevel(session.user.id);
 
         revalidatePath("/");
         revalidatePath("/quests");
-        revalidatePath("/dashboard");
         revalidatePath("/reviews");
+        revalidatePath("/guild");
+        revalidatePath("/profile");
+        revalidatePath("/board");
         return result;
     } catch (e: unknown) {
         console.error("Error dropping quest:", e);
@@ -477,7 +463,6 @@ export async function resumeDroppedQuest(gameId: string): Promise<{ success: boo
             await ensureUserContractProgress(session.user.id, gameId);
             revalidatePath("/");
             revalidatePath("/quests");
-            revalidatePath("/dashboard");
             revalidatePath("/board");
             revalidatePath("/reviews");
         }

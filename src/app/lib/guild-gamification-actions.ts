@@ -6,6 +6,10 @@ import { revalidatePath } from "next/cache";
 import { getActiveGuild } from "@/app/lib/guild-actions";
 import { GUILD_REWARDS_CATALOG, isGuildRewardUnlocked } from "@/lib/constants/guild-rewards";
 import { computeGuildGamificationData } from "@/lib/guild-gamification-utils";
+import {
+  recalculateGuildXPAndLevelCore,
+  recalculateGuildsXPForUsersCore,
+} from "@/lib/guild-gamification-sync";
 import { isRandomizerPlayer } from "@/lib/randomizer-players";
 
 /**
@@ -26,66 +30,47 @@ export async function recalculateGuildXPAndLevel(guildId: string): Promise<{
   };
   error?: string;
 }> {
-  try {
-    const guild = await prisma.guild.findUnique({
-      where: { id: guildId },
-      include: {
-        members: {
-          include: {
-            user: {
-              include: {
-                gameProgress: {
-                  where: { status: "COMPLETED" },
-                  include: { game: true },
-                },
-                reviews: true,
-                contractProgresses: {
-                  where: { status: "COMPLETED" },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
+  const res = await recalculateGuildXPAndLevelCore(guildId);
 
-    if (!guild) {
-      return { success: false, xpPoints: 0, level: 1, error: "Guilda não encontrada" };
-    }
-
-    const { totalGuildXP, newLevel, breakdown } = computeGuildGamificationData(guild);
-
-    await prisma.guild.update({
-      where: { id: guildId },
-      data: {
-        xp_points: totalGuildXP,
-        level: newLevel,
-      },
-    });
-
+  if (res.success) {
     try {
       revalidatePath("/guild");
       revalidatePath("/");
-      revalidatePath("/dashboard");
     } catch {
       // Ignora erro de revalidatePath quando invocado via scripts CLI fora do contexto Next.js
     }
-
-    return {
-      success: true,
-      xpPoints: totalGuildXP,
-      level: newLevel,
-      breakdown,
-    };
-  } catch (error) {
-    console.error("[recalculateGuildXPAndLevel] Error:", error);
-    return {
-      success: false,
-      xpPoints: 0,
-      level: 1,
-      error: error instanceof Error ? error.message : String(error),
-    };
   }
+
+  return res;
+}
+
+/**
+ * Recalcula XP total e nível de TODAS as guildas vinculadas aos usuários informados.
+ */
+export async function recalculateGuildsXPForUsers(
+  userIds: string[]
+): Promise<{ guildIds: string[]; updatedCount: number }> {
+  const res = await recalculateGuildsXPForUsersCore(userIds);
+
+  if (res.updatedCount > 0) {
+    try {
+      revalidatePath("/guild");
+      revalidatePath("/");
+    } catch {
+      // Ignora erro de revalidatePath quando invocado via scripts CLI fora do contexto Next.js
+    }
+  }
+
+  return res;
+}
+
+/**
+ * Recalcula XP total e nível de TODAS as guildas em que o usuário é membro.
+ */
+export async function recalculateUserGuildsXPAndLevel(
+  userId: string
+): Promise<{ guildIds: string[]; updatedCount: number }> {
+  return recalculateGuildsXPForUsers([userId]);
 }
 
 /**
@@ -160,7 +145,6 @@ export async function runBackfillGuildXP(): Promise<{ success: boolean; count?: 
     try {
       revalidatePath("/guild");
       revalidatePath("/");
-      revalidatePath("/dashboard");
     } catch {
       // Ignored outside Next.js request context
     }
@@ -262,7 +246,6 @@ export async function equipGuildCosmeticsAction({
     revalidatePath("/(main)/guild", "layout");
     revalidatePath("/guild");
     revalidatePath("/");
-    revalidatePath("/dashboard");
 
     return { success: true };
   } catch (error) {
