@@ -162,20 +162,24 @@ Todos os itens pendentes de `docs/audits/2026-11-06/audit-report-2026.md` foram 
 
 ---
 
-### 2.3 Vazamento Público (Sem Autenticação) de Propostas e E-mails de Todas as Guildas na Home `/`
-* **Arquivos:** [`src/app/(main)/page.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/(main)/page.tsx#L162), [`src/app/lib/special-game-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/special-game-actions.ts#L497-L526)
+### 2.3 [RESOLVIDO] Vazamento Público (Sem Autenticação) de Propostas e E-mails de Todas as Guildas na Home `/`
+* **Arquivos:** [`src/app/(main)/page.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/(main)/page.tsx#L173-L175), [`src/app/lib/special-game-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/special-game-actions.ts#L585-L645)
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-2-3-public-proposals-leak.spec.ts`)
 * **Severidade:** 🔴 **Crítica (OWASP A01 — Unauthenticated PII Disclosure)**
-* **Descrição:**
+* **Solução Aplicada:** `getPendingSpecialGameProposals` agora exige sessão autenticada (`auth()`), aplica comportamento fail-closed quando não há `targetGuildId`, valida vínculo do usuário em `GuildMember`, filtra estritamente por `guild_id: targetGuildId` e remove `email: true` de `proposer` e `votes[].user`; a Home `/` só invoca a action quando `userId && activeGuild` existem.
+* **Descrição (Original):**
   - A rota `/` é pública em `src/auth.config.ts:14`.
   - Para um visitante **não autenticado**, `activeGuild` é `null`.
   - `page.tsx:162` executa `getPendingSpecialGameProposals(undefined, activeGuild?.id)`. Como `targetGuildId` é `undefined`, a query omite o filtro `guild_id` e retorna **todas as propostas `PENDING` de todas as guildas**, selecionando explicitamente `email: true` de `proposer` e de todos os `votes[].user` (L515, L519), e serializa tudo no `<ActivePauseVotingBanner>` da página inicial pública!
 
 ---
 
-### 2.4 Exposição do Token OAuth Privado da Twitch/IGDB como Server Action Pública
-* **Arquivo:** [`src/app/lib/igdb.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/igdb.ts#L1-L55)
+### 2.4 [RESOLVIDO] Exposição do Token OAuth Privado da Twitch/IGDB como Server Action Pública
+* **Arquivos:** [`src/lib/igdb-client.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/igdb-client.ts), [`src/app/lib/igdb.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/igdb.ts), [`src/app/lib/backfill-art.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/backfill-art.ts)
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-2-4-igdb-token-exposure.spec.ts`)
 * **Severidade:** 🔴 **Crítica (OWASP A02 / A04 — Secret Exposure)**
-* **Descrição:**
+* **Solução Aplicada:** `getTwitchToken` e `sanitizeApicalypseQuery` foram movidos para o módulo interno server-side `src/lib/igdb-client.ts` (sem `"use server"`); `src/app/lib/igdb.ts` teve `"use server"` e ambas as exportações removidas, e `backfill-art.ts` passou a importar de `@/lib/igdb-client`.
+* **Descrição (Original):**
   - O arquivo possui `"use server"` na linha 1 e exporta `export const getTwitchToken = unstable_cache(...)` (L43).
   - No Next.js App Router, **toda função assíncrona exportada de um arquivo `"use server"` torna-se um endpoint RPC invocável externamente pelo cliente**. Qualquer cliente pode invocar `getTwitchToken` e obter o `access_token` OAuth Bearer da conta Twitch/IGDB do servidor.
   - Adicionalmente, `export { sanitizeApicalypseQuery }` (L54) exporta uma função síncrona de um módulo `"use server"`, violando a especificação do Next.js. A solução é mover `getTwitchToken` e `sanitizeApicalypseQuery` para um módulo server-only sem `"use server"` (ex.: `src/lib/igdb-client.ts`).

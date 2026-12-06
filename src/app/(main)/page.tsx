@@ -169,8 +169,10 @@ export default async function DashboardPage() {
                   select: PUBLIC_USER_SELECT,
               })
             : Promise.resolve([]),
-        // Fetch pending special game proposals for active pause voting
-        getPendingSpecialGameProposals(undefined, activeGuild?.id),
+        // Fetch pending special game proposals for active pause voting (auth + active guild required)
+        userId && activeGuild
+            ? getPendingSpecialGameProposals(undefined, activeGuild.id)
+            : Promise.resolve([]),
         // Fetch guild statistics if active guild exists
         activeGuild ? getGuildStats(activeGuild.id) : Promise.resolve(null),
         // Fetch multiverse radar of other guilds

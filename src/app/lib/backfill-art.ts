@@ -1,4 +1,4 @@
-import { getTwitchToken, sanitizeApicalypseQuery } from "@/app/lib/igdb";
+import { getTwitchToken, sanitizeApicalypseQuery } from "@/lib/igdb-client";
 import { prisma } from "@/lib/prisma";
 
 export async function backfillArtworks() {

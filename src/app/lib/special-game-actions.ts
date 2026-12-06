@@ -24,7 +24,6 @@ export interface SpecialProposalDTO {
         id: string;
         name: string | null;
         username: string | null;
-        email?: string | null;
     };
     votes: {
         id: string;
@@ -34,7 +33,6 @@ export interface SpecialProposalDTO {
             id: string;
             name: string | null;
             username: string | null;
-            email?: string | null;
         };
     }[];
     created_at: Date;
@@ -584,6 +582,11 @@ export async function cancelSpecialGameProposal(proposalId: string) {
  */
 export async function getPendingSpecialGameProposals(questType?: "MAIN" | "SIDE", guildId?: string): Promise<SpecialProposalDTO[]> {
     try {
+        const session = await auth();
+        if (!session?.user?.id) {
+            return [];
+        }
+
         const typeEnum = questType ? (questType === "MAIN" ? "MAIN_QUEST" : "SIDE_QUEST") : undefined;
 
         let targetGuildId = guildId;
@@ -592,19 +595,37 @@ export async function getPendingSpecialGameProposals(questType?: "MAIN" | "SIDE"
             targetGuildId = activeGuild?.id;
         }
 
+        if (!targetGuildId) {
+            return [];
+        }
+
+        const membership = await prisma.guildMember.findUnique({
+            where: {
+                guild_id_user_id: {
+                    guild_id: targetGuildId,
+                    user_id: session.user.id,
+                },
+            },
+            select: { id: true },
+        });
+
+        if (!membership) {
+            return [];
+        }
+
         const proposals = await prisma.specialGameProposal.findMany({
             where: {
                 status: "PENDING",
+                guild_id: targetGuildId,
                 ...(typeEnum ? { quest_type: typeEnum } : {}),
-                ...(targetGuildId ? { guild_id: targetGuildId } : {}),
             },
             include: {
                 proposer: {
-                    select: { id: true, name: true, username: true, email: true },
+                    select: { id: true, name: true, username: true },
                 },
                 votes: {
                     include: {
-                        user: { select: { id: true, name: true, username: true, email: true } },
+                        user: { select: { id: true, name: true, username: true } },
                     },
                 },
             },
