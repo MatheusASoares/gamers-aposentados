@@ -4,13 +4,20 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { OwnedDealItem } from "@/types/deals";
+import { parseOptionalSteamAppId } from "@/lib/steam-app-id";
 import { z } from "zod";
 
 export const SyncItemSchema = z.object({
     id: z.union([z.string(), z.number()]).transform((val) => String(val)),
     title: z.string().min(1, "Título é obrigatório").max(255),
     slug: z.string().optional().nullable(),
-    steamAppId: z.union([z.string(), z.number()]).optional().nullable(),
+    steamAppId: z
+        .union([z.string(), z.number()])
+        .optional()
+        .nullable()
+        .refine((val) => parseOptionalSteamAppId(val).valid, {
+            message: "steamAppId inválido: deve ser um número inteiro positivo",
+        }),
     coverImage: z.string().optional().nullable(),
 });
 
@@ -46,12 +53,13 @@ export async function processOwnedSync(userId: string | undefined | null, syncIt
         for (const item of items) {
             const cleanDealId = item.id;
             if (!uniqueMap.has(cleanDealId)) {
+                const parsedAppId = parseOptionalSteamAppId(item.steamAppId);
                 uniqueMap.set(cleanDealId, {
                     user_id: userId,
                     deal_id: cleanDealId,
                     title: item.title,
                     slug: item.slug || item.title.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
-                    steam_app_id: item.steamAppId ? Number(item.steamAppId) : null,
+                    steam_app_id: parsedAppId.valid ? parsedAppId.value : null,
                     cover_image: item.coverImage || null,
                 });
             }
@@ -150,8 +158,20 @@ export async function POST(request: NextRequest) {
             );
         }
 
+        const parsedSteamAppId = parseOptionalSteamAppId(steamAppId);
+        if (!parsedSteamAppId.valid) {
+            return NextResponse.json(
+                { error: "steamAppId inválido: deve ser um número inteiro positivo" },
+                { status: 400 },
+            );
+        }
+
         const cleanDealId = String(dealId);
-        const numSteamAppId = steamAppId ? Number(steamAppId) : /^\d+$/.test(cleanDealId) ? Number(cleanDealId) : null;
+        let numSteamAppId = parsedSteamAppId.value;
+        if (numSteamAppId === null && /^\d+$/.test(cleanDealId)) {
+            const parsedDealId = parseOptionalSteamAppId(cleanDealId);
+            numSteamAppId = parsedDealId.valid ? parsedDealId.value : null;
+        }
 
         // Check if deal is already marked as owned
         const existing = await prisma.userOwnedDeal.findFirst({
@@ -188,7 +208,7 @@ export async function POST(request: NextRequest) {
                     deal_id: cleanDealId,
                     title: String(title),
                     slug: slug || String(title).toLowerCase().replace(/[^a-z0-9]+/g, "-"),
-                    steam_app_id: steamAppId ? Number(steamAppId) : null,
+                    steam_app_id: parsedSteamAppId.value,
                     cover_image: coverImage || null,
                 },
             });

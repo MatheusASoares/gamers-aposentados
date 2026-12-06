@@ -286,53 +286,84 @@ export async function createGuild(data: {
     }
 
     try {
-        // Gerar slug único
-        const baseSlug = trimmedName
-            .toLowerCase()
-            .normalize("NFD")
-            .replace(/[\u0300-\u036f]/g, "")
-            .replace(/[^a-z0-9]+/g, "-")
-            .replace(/^-+|-+$/g, "");
-        
-        let slug = baseSlug || "guild";
-        const existingSlug = await prisma.guild.findUnique({ where: { slug } });
-        if (existingSlug) {
-            slug = `${baseSlug}-${Math.floor(1000 + Math.random() * 9000)}`;
+        const baseSlug =
+            trimmedName
+                .toLowerCase()
+                .normalize("NFD")
+                .replace(/[\u0300-\u036f]/g, "")
+                .replace(/[^a-z0-9]+/g, "-")
+                .replace(/^-+|-+$/g, "") || "guild";
+
+        const cleanCodePrefix =
+            baseSlug
+                .slice(0, 4)
+                .toUpperCase()
+                .replace(/[^A-Z0-9]/g, "G") || "G";
+
+        const MAX_ATTEMPTS = 5;
+        let newGuild: { id: string; slug: string } | null = null;
+
+        for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+            let slug = attempt === 0 ? baseSlug : `${baseSlug}-${Math.floor(1000 + Math.random() * 9000)}`;
+            if (attempt === 0) {
+                const existingSlug = await prisma.guild.findUnique({ where: { slug }, select: { id: true } });
+                if (existingSlug) {
+                    slug = `${baseSlug}-${Math.floor(1000 + Math.random() * 9000)}`;
+                }
+            }
+
+            let inviteCode = `${cleanCodePrefix}${Math.floor(1000 + Math.random() * 9000)}`;
+            for (let codeAttempt = 0; codeAttempt < 5; codeAttempt++) {
+                const existingCode = await prisma.guild.findUnique({
+                    where: { invite_code: inviteCode },
+                    select: { id: true },
+                });
+                if (!existingCode) break;
+                inviteCode = `${cleanCodePrefix}${Math.floor(1000 + Math.random() * 9000)}`;
+            }
+
+            try {
+                newGuild = await prisma.$transaction(async (tx) => {
+                    return tx.guild.create({
+                        data: {
+                            name: trimmedName,
+                            slug,
+                            description: data.description?.trim() || null,
+                            avatar_url: data.avatarUrl || null,
+                            invite_code: inviteCode,
+                            owner_id: userId,
+                            level: 1,
+                            xp_points: 0,
+                            equipped_title: "Guilda Recruta",
+                            quest_mode: data.questMode || "MAIN_AND_SIDE",
+                            main_quest_nominations: data.mainQuestNominations ? Math.min(Math.max(data.mainQuestNominations, 1), 10) : 2,
+                            side_quest_nominations: data.sideQuestNominations ? Math.min(Math.max(data.sideQuestNominations, 1), 10) : 3,
+                            max_active_quests: data.questMode === "ONLY_MAIN" ? 1 : 2,
+                            members: {
+                                create: [
+                                    {
+                                        user_id: userId,
+                                        role: "LEADER",
+                                        is_active: true,
+                                    },
+                                ],
+                            },
+                        },
+                        select: { id: true, slug: true },
+                    });
+                });
+                break;
+            } catch (err) {
+                if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002" && attempt < MAX_ATTEMPTS - 1) {
+                    continue;
+                }
+                throw err;
+            }
         }
 
-        // Gerar código de convite único
-        const cleanCodePrefix = baseSlug.slice(0, 4).toUpperCase().replace(/[^A-Z0-9]/g, "G");
-        const inviteCode = `${cleanCodePrefix}${Math.floor(1000 + Math.random() * 9000)}`;
-
-        const newGuild = await prisma.$transaction(async (tx) => {
-            const guild = await tx.guild.create({
-                data: {
-                    name: trimmedName,
-                    slug,
-                    description: data.description?.trim() || null,
-                    avatar_url: data.avatarUrl || null,
-                    invite_code: inviteCode,
-                    owner_id: userId,
-                    level: 1,
-                    xp_points: 0,
-                    equipped_title: "Guilda Recruta",
-                    quest_mode: data.questMode || "MAIN_AND_SIDE",
-                    main_quest_nominations: data.mainQuestNominations ? Math.min(Math.max(data.mainQuestNominations, 1), 10) : 2,
-                    side_quest_nominations: data.sideQuestNominations ? Math.min(Math.max(data.sideQuestNominations, 1), 10) : 3,
-                    max_active_quests: data.questMode === "ONLY_MAIN" ? 1 : 2,
-                    members: {
-                        create: [
-                            {
-                                user_id: userId,
-                                role: "LEADER",
-                                is_active: true,
-                            },
-                        ],
-                    },
-                },
-            });
-            return guild;
-        });
+        if (!newGuild) {
+            return { success: false, error: "Erro ao criar guilda. Tente novamente." };
+        }
 
         const cookieStore = await cookies();
         cookieStore.set("active_guild_id", newGuild.id, {
@@ -669,29 +700,51 @@ export async function leaveGuild(guildId: string) {
     if (!currentUserId) return { success: false, error: "Não autenticado." };
 
     try {
-        const guild = await prisma.guild.findUnique({
-            where: { id: guildId },
-            include: { members: true },
-        });
+        const txResult = await prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT id FROM guilds WHERE id = ${guildId} FOR UPDATE`;
 
-        if (!guild) return { success: false, error: "Guilda não encontrada." };
+            const guild = await tx.guild.findUnique({
+                where: { id: guildId },
+                include: { members: true },
+            });
 
-        // Se for o dono e houver outros membros, impede ou requer transferência
-        if (guild.owner_id === currentUserId && guild.members.length > 1) {
-            return {
-                success: false,
-                error: "Como fundador, promova outro membro a dono antes de sair.",
-            };
-        }
+            if (!guild) {
+                return { success: false as const, error: "Guilda não encontrada." };
+            }
 
-        await prisma.guildMember.delete({
-            where: {
-                guild_id_user_id: {
-                    guild_id: guildId,
-                    user_id: currentUserId,
+            const isMember = guild.members.some((m) => m.user_id === currentUserId);
+            if (!isMember) {
+                return { success: false as const, error: "Você não é membro desta guilda." };
+            }
+
+            if (guild.owner_id === currentUserId) {
+                if (guild.members.length > 1) {
+                    return {
+                        success: false as const,
+                        error: "Como fundador, promova outro membro a dono antes de sair.",
+                    };
+                }
+                return {
+                    success: false as const,
+                    error: "Você é o único membro desta guilda. Exclua a guilda nas configurações ou convide outro membro para transferir a liderança.",
+                };
+            }
+
+            await tx.guildMember.delete({
+                where: {
+                    guild_id_user_id: {
+                        guild_id: guildId,
+                        user_id: currentUserId,
+                    },
                 },
-            },
+            });
+
+            return { success: true as const };
         });
+
+        if (!txResult.success) {
+            return txResult;
+        }
 
         // Limpa cookie e redireciona
         const cookieStore = await cookies();

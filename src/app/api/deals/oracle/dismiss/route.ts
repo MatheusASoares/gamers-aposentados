@@ -3,6 +3,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { DealsOracleService } from "@/services/deals/dealsOracleService";
+import { parseOptionalSteamAppId } from "@/lib/steam-app-id";
 
 export const dynamic = "force-dynamic";
 
@@ -28,12 +29,20 @@ export async function POST(request: Request) {
             );
         }
 
+        const parsedSteamAppId = parseOptionalSteamAppId(steamAppId);
+        if (!parsedSteamAppId.valid) {
+            return NextResponse.json(
+                { success: false, error: "steamAppId inválido: deve ser um número inteiro positivo" },
+                { status: 400 },
+            );
+        }
+
         const validReason = reason === "not_interested" ? "not_interested" : "already_played";
 
         await DealsOracleService.dismissGame(
             userId,
             title,
-            steamAppId ? Number(steamAppId) : undefined,
+            parsedSteamAppId.value ?? undefined,
             validReason,
         );
 

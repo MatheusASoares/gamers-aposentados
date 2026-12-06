@@ -9,8 +9,8 @@ import { redirect } from "next/navigation";
 import { authRateLimiter, getClientIp } from "@/lib/rate-limiter";
 
 const RegisterSchema = z.object({
-    username: z.string().min(3),
-    email: z.string().email(),
+    username: z.string().trim().min(3),
+    email: z.string().trim().toLowerCase().email(),
     password: z.string().min(6),
 });
 
@@ -31,11 +31,16 @@ export async function register(prevState: string | undefined, formData: FormData
     }
 
     const { email, password, username } = validatedFields.data;
+    const normalizedEmail = email.toLowerCase().trim();
+    const trimmedUsername = username.trim();
 
     try {
         const existingUser = await prisma.user.findFirst({
             where: {
-                OR: [{ email }, { username }],
+                OR: [
+                    { email: { equals: normalizedEmail, mode: "insensitive" } },
+                    { username: trimmedUsername },
+                ],
             },
         });
 
@@ -47,8 +52,8 @@ export async function register(prevState: string | undefined, formData: FormData
 
         await prisma.user.create({
             data: {
-                username,
-                email,
+                username: trimmedUsername,
+                email: normalizedEmail,
                 password: hashedPassword,
             },
         });

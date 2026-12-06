@@ -51,10 +51,8 @@ export async function validateGameEligibilityForPool(
             select: { user_id: true },
         });
         activeUserIds = activeMembers.map((m) => m.user_id);
-    }
-
-    // Fallback: se não tiver guildId, busca da guilda padrão ou ignora
-    if (activeUserIds.length === 0) {
+    } else {
+        // Fallback apenas quando não houver guildId informado
         const founderGuild = await tx.guild.findFirst({
             where: { slug: { in: ["fundadores", "aposentados"] } },
             include: { members: { where: { is_active: true } } },
@@ -223,6 +221,13 @@ export async function saveSelections(
         };
     }
 
+    if (!membership.is_active) {
+        return {
+            success: false,
+            error: "Apenas membros ativos da guilda podem enviar indicações (espectadores não participam do sorteio).",
+        };
+    }
+
     const isTestEnv = process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
     const isTestUser = isTestEnv && session.user.email?.toLowerCase().endsWith("@test.com");
     const typeEnum = questType === "MAIN" ? "MAIN_QUEST" : "SIDE_QUEST";
@@ -387,19 +392,42 @@ export async function removeEntry(entryId: string) {
     }
 
     try {
-        const entry = await prisma.poolEntry.findUnique({
-            where: { id: entryId },
+        const txResult = await prisma.$transaction(async (tx) => {
+            const entry = await tx.poolEntry.findUnique({
+                where: { id: entryId },
+                select: { id: true, user_id: true, pool_id: true },
+            });
+
+            if (!entry) {
+                return { success: false as const, error: "Entrada não encontrada" };
+            }
+
+            if (entry.user_id !== session.user.id) {
+                return { success: false as const, error: "Você só pode remover seus próprios jogos" };
+            }
+
+            // Lock pessimista no pote antes de validar status e remover
+            await tx.$executeRaw`SELECT id FROM pools WHERE id = ${entry.pool_id} FOR UPDATE`;
+
+            const pool = await tx.pool.findUnique({
+                where: { id: entry.pool_id },
+                select: { status: true },
+            });
+
+            if (!pool || pool.status !== "OPEN") {
+                return {
+                    success: false as const,
+                    error: "Não é possível remover indicações de um pote já fechado.",
+                };
+            }
+
+            await tx.poolEntry.delete({ where: { id: entryId } });
+            return { success: true as const };
         });
 
-        if (!entry) {
-            return { success: false, error: "Entrada não encontrada" };
+        if (!txResult.success) {
+            return txResult;
         }
-
-        if (entry.user_id !== session.user.id) {
-            return { success: false, error: "Você só pode remover seus próprios jogos" };
-        }
-
-        await prisma.poolEntry.delete({ where: { id: entryId } });
 
         revalidatePath("/randomizer");
         return { success: true };
@@ -668,11 +696,40 @@ export async function insertSpecialGame(
     }
 
     try {
-        const activeMembers = await prisma.guildMember.findMany({
-            where: { guild_id: guildId, is_active: true },
-        });
-
         const result = await prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT id FROM guilds WHERE id = ${guildId} FOR UPDATE`;
+
+            const activeMembers = await tx.guildMember.findMany({
+                where: { guild_id: guildId, is_active: true },
+            });
+            const activeUserIds = activeMembers.map((m) => m.user_id);
+
+            if (activeUserIds.length > 0) {
+                const lastPool = await tx.pool.findFirst({
+                    where: {
+                        guild_id: guildId,
+                        type: typeEnum,
+                        winner_game_id: { not: null },
+                    },
+                    orderBy: { created_at: "desc" },
+                });
+
+                if (lastPool?.winner_game_id) {
+                    const activeProgresses = await tx.gameProgress.findMany({
+                        where: {
+                            game_id: lastPool.winner_game_id,
+                            status: "ACTIVE",
+                            user_id: { in: activeUserIds },
+                        },
+                        select: { id: true },
+                    });
+
+                    if (activeProgresses.length > 0) {
+                        throw new Error("Já existe um jogo ativo para esta quest na guilda.");
+                    }
+                }
+            }
+
             let dbGame;
             if (game.id) {
                 dbGame = await tx.game.findUnique({ where: { id: game.id } });
@@ -695,6 +752,7 @@ export async function insertSpecialGame(
                         cover_url: game.imageUrl || null,
                         quest_type: typeEnum,
                         nominated_by_id: userId,
+                        is_special_release: true,
                     },
                 });
             } else {
@@ -708,6 +766,7 @@ export async function insertSpecialGame(
                     data: {
                         igdb_id: dbGame.igdb_id || game.igdbId || null,
                         cover_url: dbGame.cover_url || game.imageUrl || null,
+                        is_special_release: true,
                     },
                 });
             }
@@ -722,6 +781,7 @@ export async function insertSpecialGame(
                     data: {
                         status: "CLOSED",
                         winner_game_id: dbGame.id,
+                        is_special: true,
                         month: new Date().getMonth() + 1,
                         year: new Date().getFullYear(),
                     },
@@ -733,6 +793,7 @@ export async function insertSpecialGame(
                         type: typeEnum,
                         status: "CLOSED",
                         winner_game_id: dbGame.id,
+                        is_special: true,
                         month: new Date().getMonth() + 1,
                         year: new Date().getFullYear(),
                     },

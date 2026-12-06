@@ -91,7 +91,7 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
             const res = await updateGuildSettings(guild.id, {
                 name: name.trim(),
                 inviteCode: inviteCode.trim(),
-                description: description.trim() || undefined,
+                description: description.trim(),
                 questMode,
                 mainQuestNominations: mainNominations,
                 sideQuestNominations: questMode === "MAIN_AND_SIDE" ? sideNominations : 0,

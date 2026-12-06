@@ -2,6 +2,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { DealsService } from "@/services/deals/dealsService";
+import { parseOptionalSteamAppId } from "@/lib/steam-app-id";
 
 export async function GET(request: NextRequest) {
     try {
@@ -9,7 +10,14 @@ export async function GET(request: NextRequest) {
         const title = searchParams.get("title") || "";
         const gameId = searchParams.get("gameId") || undefined;
         const steamAppIdParam = searchParams.get("steamAppId");
-        const steamAppId = steamAppIdParam ? parseInt(steamAppIdParam, 10) : undefined;
+        const parsedSteamAppId = parseOptionalSteamAppId(steamAppIdParam);
+        if (!parsedSteamAppId.valid) {
+            return NextResponse.json(
+                { error: "Invalid steamAppId parameter: must be a positive integer" },
+                { status: 400 },
+            );
+        }
+        const steamAppId = parsedSteamAppId.value ?? undefined;
 
         if (!title.trim() && !gameId && !steamAppId) {
             return NextResponse.json(

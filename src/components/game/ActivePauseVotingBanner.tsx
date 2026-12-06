@@ -92,6 +92,8 @@ export function ActivePauseVotingBanner({
                 const isLoading = actionLoadingId === proposal.id;
                 const msg = statusMessage?.id === proposal.id ? statusMessage : null;
                 const isDismissed = toastDismissed[proposal.id];
+                const approvedVotesCount = proposal.votes.filter((v) => v.approved).length;
+                const quorumTarget = Math.max(2, approvedVotesCount);
 
                 return (
                     <div
@@ -140,7 +142,7 @@ export function ActivePauseVotingBanner({
                                         </span>
                                         <span className="inline-flex items-center gap-1 text-xs font-bold text-zinc-400">
                                             <Users className="h-3.5 w-3.5 text-[#bd0df2]" />
-                                            Quórum: 1/2 Votos
+                                            Quórum: {approvedVotesCount}/{quorumTarget} Votos
                                         </span>
                                     </div>
 
@@ -157,7 +159,7 @@ export function ActivePauseVotingBanner({
                                         ) : (
                                             <span>
                                                 <strong className="text-[#bd0df2]">
-                                                    {proposal.proposer.name || proposal.proposer.username || "Lucas"}
+                                                    {proposal.proposer.name || proposal.proposer.username || "Um membro da guilda"}
                                                 </strong>{" "}
                                                 propôs Pausa Ativa para iniciar este jogo. Você aceita?
                                             </span>

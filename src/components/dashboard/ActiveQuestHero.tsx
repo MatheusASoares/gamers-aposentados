@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Gamepad2, CheckCircle, XCircle, RefreshCw, Swords, Scroll } from "lucide-react";
 import { updateQuestProgress, completeQuest, dropQuest, joinQuest } from "@/app/lib/quest-actions";
@@ -44,6 +44,14 @@ export function ActiveQuestHero({ progress, activePool }: ActiveQuestHeroProps) 
     const [isLoading, setIsLoading] = useState(false);
 
     const game = progress?.game || activePool?.winner_game;
+
+    useEffect(() => {
+        setPercentage(progress?.progress_percentage || 0);
+    }, [progress?.progress_percentage, progress?.game?.id, activePool?.winner_game?.id]);
+
+    useEffect(() => {
+        setIsUpdating(false);
+    }, [progress?.game?.id, activePool?.winner_game?.id]);
 
     if (!game) {
         return (

@@ -116,7 +116,7 @@ export class DealsOracleService {
                 include: {
                     favoriteGames: { select: { title: true } },
                     reviews: {
-                        where: { rating: { gte: 4 } },
+                        where: { rating: { gte: 8 } },
                         include: { game: { select: { title: true } } },
                         take: 10,
                     },

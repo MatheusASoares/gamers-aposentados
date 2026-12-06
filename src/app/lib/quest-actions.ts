@@ -221,10 +221,20 @@ export async function getRandomizerStatus(
             return { locked: false };
         }
 
+        const guildObj = await prisma.guild.findUnique({
+            where: { id: guildId },
+            select: { slug: true },
+        });
+        const isFounderGuild = Boolean(
+            guildObj?.slug && ["fundadores", "aposentados"].includes(guildObj.slug),
+        );
+
         // Acha qual é o jogo atual da quest type selecionada na guilda (pegamos da pool com vencedor mais recente)
         const lastPool = await prisma.pool.findFirst({
             where: {
-                guild_id: guildId,
+                ...(isFounderGuild
+                    ? { OR: [{ guild_id: guildId }, { guild_id: null }] }
+                    : { guild_id: guildId }),
                 type: questType,
                 winner_game_id: { not: null },
             },
