@@ -6,6 +6,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { isValidScreenshotUrl } from "@/lib/file-validation";
+import { authRateLimiter } from "@/lib/rate-limiter";
 import type { GameSearchResult } from "@/components/ui/game-autocomplete";
 
 const UpdateProfileSchema = z.object({
@@ -71,13 +72,22 @@ export async function updateProfile(data: z.infer<typeof UpdateProfileSchema>) {
 }
 
 const ChangePasswordSchema = z.object({
-    currentPassword: z.string().min(1, "A senha atual é obrigatória."),
+    currentPassword: z.string().optional(),
     newPassword: z.string().min(6, "A nova senha deve ter pelo menos 6 caracteres."),
 });
 
 export async function changePassword(data: z.infer<typeof ChangePasswordSchema>) {
     const session = await auth();
     if (!session?.user?.id) return { success: false, error: "Unauthorized" };
+
+    const rl = authRateLimiter.check(`change-pwd:user:${session.user.id}`, 5, 900);
+    if (!rl.success) {
+        const minutes = Math.max(1, Math.ceil(rl.resetSeconds / 60));
+        return {
+            success: false,
+            error: `Muitas tentativas de alteração de senha. Tente novamente em ${minutes} minuto${minutes > 1 ? "s" : ""}.`,
+        };
+    }
 
     const validatedFields = ChangePasswordSchema.safeParse(data);
     if (!validatedFields.success) {
@@ -99,8 +109,11 @@ export async function changePassword(data: z.infer<typeof ChangePasswordSchema>)
             return { success: false, error: "Usuário não encontrado." };
         }
 
-        // Se o usuário possui senha definida, validar a senha atual
+        // Se o usuário possui senha definida, exigir e validar a senha atual; contas OAuth sem senha podem definir a inicial
         if (user.password) {
+            if (!currentPassword) {
+                return { success: false, error: "A senha atual é obrigatória." };
+            }
             const isMatch = await bcrypt.compare(currentPassword, user.password);
             if (!isMatch) {
                 return { success: false, error: "A senha atual informada está incorreta." };

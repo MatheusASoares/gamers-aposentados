@@ -44,7 +44,7 @@ export async function GET(request: NextRequest) {
     } catch (err) {
         console.error("[API /api/deals/featured] Error:", err);
         return NextResponse.json(
-            { error: "Failed to fetch featured deals", details: String(err) },
+            { error: "Failed to fetch featured deals" },
             { status: 500 },
         );
     }

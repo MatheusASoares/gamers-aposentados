@@ -232,7 +232,15 @@ Todos os itens pendentes de `docs/audits/2026-11-06/audit-report-2026.md` foram 
 
 ---
 
-### 2.8 Hardening de Infraestrutura e Defense-in-Depth (Média / Baixa)
+### 2.8 [RESOLVIDO] Hardening de Infraestrutura e Defense-in-Depth (Média / Baixa)
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-2-8-infrastructure-hardening.spec.ts`)
+* **Solução Aplicada:**
+  - Adicionados Security Headers em [`next.config.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/next.config.ts) (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Strict-Transport-Security`, `Content-Security-Policy`).
+  - Corrigida extração de IP em [`src/lib/rate-limiter.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/rate-limiter.ts) (priorizando `x-vercel-forwarded-for`, `cf-connecting-ip`, `x-real-ip` e usando o último IP de `x-forwarded-for`) + criado `uploadRateLimiter`.
+  - Protegido [`/api/upload`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/upload/route.ts) com rate limit (`10/min`), validação `instanceof File` e erro HTTP 500 genérico.
+  - Removida exposição de `details` interno nos erros HTTP 500 das 9 rotas de API (`ai/hltb`, `igdb`, `deals/*`).
+  - Adicionado rate limit (`5/15min`) em `changePassword` ([`user-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/user-actions.ts)) e suporte a definição de senha inicial para contas OAuth sem senha.
+* **Detalhes (Original):**
 * **Security Headers Ausentes (`next.config.ts`):** Nenhuma configuração de `headers()` (`X-Frame-Options`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Strict-Transport-Security`, `Content-Security-Policy`).
 * **IP Spoofing no Rate Limiter (`src/lib/rate-limiter.ts:106-109`):** `getClientIp()` confia no primeiro IP de `x-forwarded-for`, que é forjável pelo cliente se o proxy apenas anexar IPs (preferir `x-vercel-forwarded-for` / `x-real-ip` ou último IP confiável). Além disso, `InMemoryRateLimiter` reinicia em cold starts serverless.
 * **Upload Sem Rate Limit e Sem Validação de Tipo `File` (`src/app/api/upload/route.ts:16,57`):** Não verifica `file instanceof File`, não possui rate limit (risco de abuso de cota no Vercel Blob) e expõe `error.message` no HTTP 500.

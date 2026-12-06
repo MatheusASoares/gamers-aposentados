@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
     } catch (err) {
         console.error("[API /api/deals/search] Error:", err);
         return NextResponse.json(
-            { error: "Failed to search games", details: String(err) },
+            { error: "Failed to search games" },
             { status: 500 },
         );
     }

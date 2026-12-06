@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
     } catch (err) {
         console.error("[API /api/deals/compare] Error:", err);
         return NextResponse.json(
-            { error: "Failed to compare game deals", details: String(err) },
+            { error: "Failed to compare game deals" },
             { status: 500 },
         );
     }

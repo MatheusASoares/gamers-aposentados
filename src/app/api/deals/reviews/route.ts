@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
     } catch (err) {
         console.error("[API /api/deals/reviews] Error:", err);
         return NextResponse.json(
-            { error: "Falha ao buscar avaliações da Steam", details: String(err) },
+            { error: "Falha ao buscar avaliações da Steam" },
             { status: 500 },
         );
     }

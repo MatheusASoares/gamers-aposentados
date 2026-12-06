@@ -126,7 +126,7 @@ export async function GET() {
     } catch (err) {
         console.error("[API /api/deals/owned GET] Error:", err);
         return NextResponse.json(
-            { error: "Erro ao buscar jogos possuídos", details: String(err) },
+            { error: "Erro ao buscar jogos possuídos" },
             { status: 500 },
         );
     }
@@ -227,7 +227,7 @@ export async function POST(request: NextRequest) {
     } catch (err) {
         console.error("[API /api/deals/owned POST] Error:", err);
         return NextResponse.json(
-            { error: "Erro ao atualizar status de jogo possuído", details: String(err) },
+            { error: "Erro ao atualizar status de jogo possuído" },
             { status: 500 },
         );
     }

@@ -20,7 +20,7 @@ export async function POST(request: Request) {
         const errorMessage = err instanceof Error ? err.message : String(err);
         console.error("IGDB API Route Error:", errorMessage);
         return NextResponse.json(
-            { error: "Internal Server Error", details: errorMessage },
+            { error: "Internal Server Error" },
             { status: 500 },
         );
     }

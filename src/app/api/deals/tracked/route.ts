@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
     } catch (err) {
         console.error("[API /api/deals/tracked] Error:", err);
         return NextResponse.json(
-            { error: "Failed to resolve tracked deals", details: String(err) },
+            { error: "Failed to resolve tracked deals" },
             { status: 500 },
         );
     }

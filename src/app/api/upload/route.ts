@@ -2,6 +2,7 @@ import { put } from "@vercel/blob";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { validateImageMagicBytes, isValidUploadFolder, sanitizeFileExtension, ALLOWED_UPLOAD_FOLDERS } from "@/lib/file-validation";
+import { uploadRateLimiter } from "@/lib/rate-limiter";
 
 const MAX_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB
 
@@ -12,12 +13,21 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
 
-        const formData = await request.formData();
-        const file = formData.get("file") as File | null;
-
-        if (!file) {
-            return NextResponse.json({ error: "No file provided" }, { status: 400 });
+        const rl = uploadRateLimiter.check(`upload:user:${session.user.id}`, 10, 60);
+        if (!rl.success) {
+            return NextResponse.json(
+                { error: "Limite de uploads excedido. Aguarde 1 minuto." },
+                { status: 429 },
+            );
         }
+
+        const formData = await request.formData();
+        const rawFile = formData.get("file");
+
+        if (!(rawFile instanceof File)) {
+            return NextResponse.json({ error: "No valid file provided" }, { status: 400 });
+        }
+        const file = rawFile;
 
         if (!file.type.startsWith("image/") || !(await validateImageMagicBytes(file))) {
             return NextResponse.json({ error: "Only image files are allowed" }, { status: 400 });
@@ -53,7 +63,6 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ url: blob.url });
     } catch (error) {
         console.error("[/api/upload] Error:", error);
-        const message = error instanceof Error ? error.message : "Upload failed";
-        return NextResponse.json({ error: message }, { status: 500 });
+        return NextResponse.json({ error: "Falha ao enviar arquivo." }, { status: 500 });
     }
 }

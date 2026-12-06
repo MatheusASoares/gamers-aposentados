@@ -131,7 +131,7 @@ export async function GET() {
     } catch (err) {
         console.error("[API /api/deals/favorites GET] Error:", err);
         return NextResponse.json(
-            { error: "Erro ao buscar favoritos", details: String(err) },
+            { error: "Erro ao buscar favoritos" },
             { status: 500 },
         );
     }
@@ -232,7 +232,7 @@ export async function POST(request: NextRequest) {
     } catch (err) {
         console.error("[API /api/deals/favorites POST] Error:", err);
         return NextResponse.json(
-            { error: "Erro ao atualizar favorito", details: String(err) },
+            { error: "Erro ao atualizar favorito" },
             { status: 500 },
         );
     }

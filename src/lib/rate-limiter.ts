@@ -102,23 +102,39 @@ export const authRateLimiter = new InMemoryRateLimiter();
 export const aiHltbRateLimiter = new InMemoryRateLimiter();
 
 /**
- * Extrai o IP do cliente a partir dos cabeçalhos do Next.js de forma resiliente.
+ * Instância singleton dedicada para uploads de imagem
+ */
+export const uploadRateLimiter = new InMemoryRateLimiter();
+
+/**
+ * Extrai o IP do cliente a partir dos cabeçalhos do Next.js de forma resiliente contra spoofing.
  */
 export async function getClientIp(): Promise<string> {
     try {
         const { headers } = await import("next/headers");
         const headerList = await headers();
-        const forwardedFor = headerList.get("x-forwarded-for");
-        if (forwardedFor) {
-            return forwardedFor.split(",")[0].trim();
+        const vercelForwardedFor = headerList.get("x-vercel-forwarded-for");
+        if (vercelForwardedFor) {
+            const first = vercelForwardedFor.split(",")[0]?.trim();
+            if (first) return first;
+        }
+        const cfConnectingIp = headerList.get("cf-connecting-ip");
+        if (cfConnectingIp) {
+            return cfConnectingIp.trim();
         }
         const realIp = headerList.get("x-real-ip");
         if (realIp) {
             return realIp.trim();
         }
-        const cfConnectingIp = headerList.get("cf-connecting-ip");
-        if (cfConnectingIp) {
-            return cfConnectingIp.trim();
+        const forwardedFor = headerList.get("x-forwarded-for");
+        if (forwardedFor) {
+            const parts = forwardedFor
+                .split(",")
+                .map((p) => p.trim())
+                .filter(Boolean);
+            if (parts.length > 0) {
+                return parts[parts.length - 1];
+            }
         }
         return "127.0.0.1";
     } catch {

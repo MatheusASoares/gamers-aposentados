@@ -201,7 +201,7 @@ Rules:
             console.error("[API /ai/hltb] All models failed.", lastError);
             const status = lastError?.status || 500;
             return NextResponse.json(
-                { error: "Falha na comunicação com a IA ou limite excedido. Tente novamente mais tarde.", details: lastError?.message || lastError?.text || "Unknown error" },
+                { error: "Falha na comunicação com a IA ou limite excedido. Tente novamente mais tarde." },
                 { status: status === 429 ? 429 : (status >= 400 && status < 600 ? status : 500) }
             );
         }
@@ -276,7 +276,7 @@ Rules:
     } catch (error: unknown) {
         console.error("[API /ai/hltb] Internal error:", error);
          return NextResponse.json(
-             { error: "Internal server error connecting to AI service", details: error instanceof Error ? error.message : "Unknown error" },
+             { error: "Internal server error connecting to AI service" },
              { status: 500 }
          );
     }
