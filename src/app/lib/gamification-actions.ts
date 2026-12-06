@@ -6,14 +6,10 @@ import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { isRandomizerPlayer } from "@/lib/randomizer-players";
 import {
-  recalculateUserXPAndLevel as recalculateUserXPAndLevelLogic,
+  recalculateUserXPAndLevel,
   recalculateAllUsersXPAndLevel,
 } from "@/app/lib/xp-engine";
-import { recalculateUserGuildsXPAndLevel } from "@/app/lib/guild-gamification-actions";
-
-export async function recalculateUserXPAndLevel(userId: string) {
-  return recalculateUserXPAndLevelLogic(userId);
-}
+import { recalculateUserGuildsXPAndLevelCore as recalculateUserGuildsXPAndLevel } from "@/lib/guild-gamification-sync";
 
 /**
  * Action to claim platinum status (+50% XP bonus) on a completed game.

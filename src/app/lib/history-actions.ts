@@ -2,6 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
+import { auth } from "@/auth";
 import { resolveProgressQuestType } from "@/lib/quest-validation";
 
 export interface HistoryCandidate {
@@ -44,6 +45,11 @@ export async function getQuestHistoryByYear(
     const typeEnum = questType === "ALL" ? undefined : questType === "MAIN" ? "MAIN_QUEST" : "SIDE_QUEST";
 
     try {
+        const session = await auth();
+        if (!session?.user?.id) {
+            return [];
+        }
+
         let guildId = targetGuildId;
         if (!guildId) {
             try {
@@ -55,25 +61,25 @@ export async function getQuestHistoryByYear(
             }
         }
 
+        if (!guildId) {
+            return [];
+        }
+
         let isFounderGuild = false;
-        if (guildId) {
-            const guildObj = await prisma.guild.findUnique({
-                where: { id: guildId },
-                select: { slug: true },
-            });
-            if (guildObj?.slug && ["fundadores", "aposentados"].includes(guildObj.slug)) {
-                isFounderGuild = true;
-            }
+        const guildObj = await prisma.guild.findUnique({
+            where: { id: guildId },
+            select: { slug: true },
+        });
+        if (guildObj?.slug && ["fundadores", "aposentados"].includes(guildObj.slug)) {
+            isFounderGuild = true;
         }
 
         const whereClause: Prisma.PoolWhereInput = {
             status: "CLOSED",
             winner_game_id: { not: null },
-            ...(guildId
-                ? isFounderGuild
-                    ? { OR: [{ guild_id: guildId }, { guild_id: null }] }
-                    : { guild_id: guildId }
-                : {}),
+            ...(isFounderGuild
+                ? { OR: [{ guild_id: guildId }, { guild_id: null }] }
+                : { guild_id: guildId }),
         };
 
         if (year !== "ALL") {
@@ -170,6 +176,11 @@ export async function getQuestHistoryByYear(
 
 export async function getAvailableYears(targetGuildId?: string): Promise<number[]> {
     try {
+        const session = await auth();
+        if (!session?.user?.id) {
+            return [];
+        }
+
         let guildId = targetGuildId;
         if (!guildId) {
             try {
@@ -181,25 +192,25 @@ export async function getAvailableYears(targetGuildId?: string): Promise<number[
             }
         }
 
+        if (!guildId) {
+            return [];
+        }
+
         let isFounderGuild = false;
-        if (guildId) {
-            const guildObj = await prisma.guild.findUnique({
-                where: { id: guildId },
-                select: { slug: true },
-            });
-            if (guildObj?.slug && ["fundadores", "aposentados"].includes(guildObj.slug)) {
-                isFounderGuild = true;
-            }
+        const guildObj = await prisma.guild.findUnique({
+            where: { id: guildId },
+            select: { slug: true },
+        });
+        if (guildObj?.slug && ["fundadores", "aposentados"].includes(guildObj.slug)) {
+            isFounderGuild = true;
         }
 
         const pools = await prisma.pool.findMany({
             where: {
                 status: "CLOSED",
-                ...(guildId
-                    ? isFounderGuild
-                        ? { OR: [{ guild_id: guildId }, { guild_id: null }] }
-                        : { guild_id: guildId }
-                    : {}),
+                ...(isFounderGuild
+                    ? { OR: [{ guild_id: guildId }, { guild_id: null }] }
+                    : { guild_id: guildId }),
             },
             select: { year: true },
             distinct: ["year"],

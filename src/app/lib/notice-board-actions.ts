@@ -7,8 +7,11 @@ import { revalidatePath } from "next/cache";
 import { isRandomizerPlayer, RANDOMIZER_PLAYER_EMAILS } from "@/lib/randomizer-players";
 import { isGuildMaster } from "@/lib/permissions";
 import { generateContractsForGame } from "@/services/notice-board-service";
-import { recalculateUserXPAndLevel } from "@/app/lib/gamification-actions";
-import { recalculateGuildsXPForUsers, recalculateUserGuildsXPAndLevel } from "@/app/lib/guild-gamification-actions";
+import { recalculateUserXPAndLevel } from "@/app/lib/xp-engine";
+import {
+    recalculateGuildsXPForUsersCore as recalculateGuildsXPForUsers,
+    recalculateUserGuildsXPAndLevelCore as recalculateUserGuildsXPAndLevel,
+} from "@/lib/guild-gamification-sync";
 import { ensureUserContractProgress } from "@/services/notice-board-progression";
 import { getActiveGuild } from "@/app/lib/guild-actions";
 

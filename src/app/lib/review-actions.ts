@@ -7,9 +7,8 @@ import { revalidatePath } from "next/cache";
 
 import { z } from "zod";
 
-import { calculateReviewXP } from "./xp-engine";
-import { recalculateUserXPAndLevel } from "./gamification-actions";
-import { recalculateUserGuildsXPAndLevel } from "./guild-gamification-actions";
+import { calculateReviewXP, recalculateUserXPAndLevel } from "./xp-engine";
+import { recalculateUserGuildsXPAndLevelCore as recalculateUserGuildsXPAndLevel } from "@/lib/guild-gamification-sync";
 import { isValidScreenshotUrl } from "@/lib/file-validation";
 
 const screenshotUrlSchema = z.string().refine(

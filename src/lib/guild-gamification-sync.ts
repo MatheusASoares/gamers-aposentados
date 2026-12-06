@@ -117,3 +117,61 @@ export async function recalculateUserGuildsXPAndLevelCore(
 ): Promise<{ guildIds: string[]; updatedCount: number }> {
   return recalculateGuildsXPForUsersCore([userId]);
 }
+
+/**
+ * Recalcula e atualiza XP total e nível de TODAS as guildas em lote (uso interno / CLI / admin backfill).
+ */
+export async function recalculateAllGuildsXPAndLevelCore(
+  chunkSize = 50
+): Promise<{ count: number }> {
+  const guilds = await prisma.guild.findMany({
+    include: {
+      members: {
+        include: {
+          user: {
+            include: {
+              gameProgress: {
+                where: { status: "COMPLETED" },
+                include: { game: true },
+              },
+              reviews: true,
+              contractProgresses: {
+                where: { status: "COMPLETED" },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (guilds.length === 0) {
+    return { count: 0 };
+  }
+
+  const updates = guilds.map((guild) => {
+    const { totalGuildXP, newLevel } = computeGuildGamificationData(guild);
+    return {
+      id: guild.id,
+      xp_points: totalGuildXP,
+      level: newLevel,
+    };
+  });
+
+  for (let i = 0; i < updates.length; i += chunkSize) {
+    const chunk = updates.slice(i, i + chunkSize);
+    await prisma.$transaction(
+      chunk.map((item) =>
+        prisma.guild.update({
+          where: { id: item.id },
+          data: {
+            xp_points: item.xp_points,
+            level: item.level,
+          },
+        })
+      )
+    );
+  }
+
+  return { count: updates.length };
+}

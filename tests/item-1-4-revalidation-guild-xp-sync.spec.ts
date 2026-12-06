@@ -52,8 +52,7 @@ test.describe("Item 1.4 — Revalidação de Rotas e Integridade Estrutural", ()
     const gamificationSrc = readSrc("src/app/lib/gamification-actions.ts");
     const guildGamificationSrc = readSrc("src/app/lib/guild-gamification-actions.ts");
 
-    expect(guildGamificationSrc).toContain("recalculateGuildXPAndLevelCore");
-    expect(guildGamificationSrc).toContain("recalculateGuildsXPForUsersCore");
+    expect(guildGamificationSrc).toContain("recalculateAllGuildsXPAndLevelCore");
 
     // Notice Board: upsert para próximo contrato, trava LIFO e clear escopado
     expect(noticeBoardSrc).toContain("tx.campaignContractProgress.upsert(");

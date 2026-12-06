@@ -127,6 +127,12 @@ export async function getOpenPool(
 
     if (!guildId) return null;
 
+    const membership = await prisma.guildMember.findUnique({
+        where: { guild_id_user_id: { guild_id: guildId, user_id: session.user.id } },
+        select: { id: true },
+    });
+    if (!membership) return null;
+
     const typeEnum = questType === "MAIN" ? "MAIN_QUEST" : "SIDE_QUEST";
 
     try {
@@ -140,7 +146,7 @@ export async function getOpenPool(
                 entries: {
                     include: {
                         game: true,
-                        user: true,
+                        user: { select: { id: true, name: true, username: true } },
                     },
                 },
                 winner_game: true,
@@ -459,8 +465,15 @@ export async function executeRoll(
 
         if (!poolBefore) return { success: false, error: "Pote não encontrado." };
 
-
         const activeMembers = poolBefore.guild?.members || [];
+        const isActiveMember = activeMembers.some((m) => m.user_id === userId);
+        if (!poolBefore.guild_id || !isActiveMember) {
+            return {
+                success: false,
+                error: "Acesso negado: apenas membros ativos desta guilda podem realizar o sorteio.",
+            };
+        }
+
         const isLeader = activeMembers.some((m) => m.user_id === userId && m.role === "LEADER");
 
         // Se for sorteio de emergência (forçar com os presentes), apenas líderes podem acionar
@@ -472,7 +485,10 @@ export async function executeRoll(
         }
 
         const result = await prisma.$transaction(async (tx) => {
-            // 1. LOCK PESSIMISTA
+            // 1. LOCK PESSIMISTA (guilda + pool)
+            if (poolBefore.guild_id) {
+                await tx.$executeRaw`SELECT id FROM guilds WHERE id = ${poolBefore.guild_id} FOR UPDATE`;
+            }
             await tx.$executeRaw`SELECT * FROM pools WHERE id = ${poolId} FOR UPDATE`;
 
             const pool = await tx.pool.findUnique({
@@ -487,6 +503,33 @@ export async function executeRoll(
             if (!pool) throw new Error("Pool não encontrada");
             if (pool.status !== "OPEN") throw new Error("Pool já foi sorteada ou fechada");
             if (!pool.entries || pool.entries.length === 0) throw new Error("O pote está vazio. É necessário pelo menos 1 indicação.");
+
+            if (pool.guild_id && activeMembers.length > 0) {
+                const activeUserIds = activeMembers.map((m) => m.user_id);
+                const lastClosedPool = await tx.pool.findFirst({
+                    where: {
+                        guild_id: pool.guild_id,
+                        type: pool.type,
+                        winner_game_id: { not: null },
+                    },
+                    orderBy: { created_at: "desc" },
+                });
+
+                if (lastClosedPool?.winner_game_id) {
+                    const activeProgresses = await tx.gameProgress.findMany({
+                        where: {
+                            game_id: lastClosedPool.winner_game_id,
+                            status: "ACTIVE",
+                            user_id: { in: activeUserIds },
+                        },
+                        select: { id: true },
+                    });
+
+                    if (activeProgresses.length > 0) {
+                        throw new Error("Já existe um jogo ativo em andamento para esta categoria na guilda. Conclua ou drope antes de sortear.");
+                    }
+                }
+            }
 
             const typeEnum = pool.type;
             const isTestEnv = process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
@@ -585,6 +628,11 @@ export async function executeRoll(
 
 export async function getPastIncompleteGames(targetGuildId?: string) {
     try {
+        const session = await auth();
+        if (!session?.user?.id) {
+            return { success: false, error: "Usuário não autenticado.", games: [] };
+        }
+
         let guildId = targetGuildId;
         if (!guildId) {
             try {
@@ -598,6 +646,14 @@ export async function getPastIncompleteGames(targetGuildId?: string) {
 
         if (!guildId) {
             return { success: true, games: [] };
+        }
+
+        const membership = await prisma.guildMember.findUnique({
+            where: { guild_id_user_id: { guild_id: guildId, user_id: session.user.id } },
+            select: { id: true },
+        });
+        if (!membership) {
+            return { success: false, error: "Acesso negado à guilda solicitada.", games: [] };
         }
 
         // Obter membros da guilda

@@ -1,5 +1,5 @@
 import { prisma } from "../src/lib/prisma";
-import { recalculateGuildXPAndLevel } from "../src/app/lib/guild-gamification-actions";
+import { recalculateGuildXPAndLevelCore as recalculateGuildXPAndLevel } from "../src/lib/guild-gamification-sync";
 import { calculateGuildGameXP } from "../src/lib/guild-gamification-utils";
 
 async function main() {

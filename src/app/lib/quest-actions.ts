@@ -4,8 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 import { revalidatePath } from "next/cache";
 
-import { recalculateUserXPAndLevel } from "@/app/lib/gamification-actions";
-import { recalculateUserGuildsXPAndLevel } from "@/app/lib/guild-gamification-actions";
+import { recalculateUserXPAndLevel } from "@/app/lib/xp-engine";
+import { recalculateUserGuildsXPAndLevelCore as recalculateUserGuildsXPAndLevel } from "@/lib/guild-gamification-sync";
 import { ensureUserContractProgress } from "@/services/notice-board-progression";
 import {
     updateQuestProgressSchema,
@@ -205,6 +205,11 @@ export async function getRandomizerStatus(
     targetGuildId?: string
 ) {
     try {
+        const session = await auth();
+        if (!session?.user?.id) {
+            return { locked: true, message: "Usuário não autenticado." };
+        }
+
         let guildId = targetGuildId;
         if (!guildId) {
             try {
@@ -219,6 +224,14 @@ export async function getRandomizerStatus(
         // Se o usuário não possui guilda ativa selecionada, não há guilda para travar
         if (!guildId) {
             return { locked: false };
+        }
+
+        const membership = await prisma.guildMember.findUnique({
+            where: { guild_id_user_id: { guild_id: guildId, user_id: session.user.id } },
+            select: { id: true },
+        });
+        if (!membership) {
+            return { locked: true, message: "Acesso negado à guilda solicitada." };
         }
 
         const guildObj = await prisma.guild.findUnique({

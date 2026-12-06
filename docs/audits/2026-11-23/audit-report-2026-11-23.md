@@ -186,9 +186,15 @@ Todos os itens pendentes de `docs/audits/2026-11-06/audit-report-2026.md` foram 
 
 ---
 
-### 2.5 Falhas de Autorização / IDOR (BOLA) em Server Actions e Rotas de API
+### 2.5 [RESOLVIDO] Falhas de Autorização / IDOR (BOLA) em Server Actions e Rotas de API
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-2-5-bola-idor-authorization.spec.ts`)
 * **Severidade:** 🟠 **Alta (OWASP A01 — Broken Object Level Authorization)**
-* **Ocorrências Verificadas:**
+* **Solução Aplicada:**
+  - `executeRoll` (`pool-actions.ts`): exige vínculo como membro ativo (`is_active: true`) da guilda dona da pool, aplica lock `FOR UPDATE` na guilda e revalida dentro da transação se a categoria não está travada por quest `ACTIVE`.
+  - `getOpenPool`, `getPastIncompleteGames`, `getRandomizerStatus` e `getGuildStats`: passam a exigir `auth()` e vínculo em `GuildMember` para a guilda consultada (com `select` público em `getOpenPool`). Em `history-actions.ts` (`getQuestHistoryByYear` e `getAvailableYears`), exige `auth()` e comportamento fail-closed quando `!guildId`, mantendo permitida a leitura autenticada do histórico de outras guildas no seletor de `/quests`.
+  - `promoteMember` (`guild-actions.ts`): bloqueia alteração do cargo de `guild.owner_id`.
+  - Removidas dos módulos `"use server"` (`gamification-actions.ts`, `guild-gamification-actions.ts`) todas as exportações sem `auth()` de recálculo de XP (`recalculateUserXPAndLevel`, `recalculateGuildXPAndLevel`, `recalculateGuildsXPForUsers`, `recalculateUserGuildsXPAndLevel`, `recalculateAllGuildsXPAndLevel`), movidas para módulos internos (`src/lib/guild-gamification-sync.ts` e `xp-engine.ts`).
+* **Ocorrências Verificadas (Original):**
   1. **`executeRoll(poolId)` ([`pool-actions.ts:412-441`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/pool-actions.ts#L412-L441)):** Quando `forceEmergency` não é `true`, **não verifica se o chamador é membro da guilda dona da pool** nem verifica `getRandomizerStatus`. Qualquer usuário logado de outra guilda pode disparar o sorteio de uma pool alheia (ou sortear com quest já travada).
   2. **`getOpenPool` (`pool-actions.ts:117`), `getPastIncompleteGames` (`pool-actions.ts:554`), `getRandomizerStatus` (`quest-actions.ts:213`), `getQuestHistoryByYear` & `getAvailableYears` (`history-actions.ts:38,170`), `getGuildStats` (`guild-actions.ts:753`):** Todas são Server Actions exportadas que aceitam `targetGuildId` / `guildId` **sem verificar se o usuário autenticado pertence à guilda** (várias nem chamam `auth()`). Em `history-actions.ts`, omitir `targetGuildId` sem guilda ativa retorna o histórico de **todas as guildas**.
   3. **`promoteMember` ([`guild-actions.ts:582-617`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/guild-actions.ts#L582-L617)):** Ao contrário de `kickMember` (L642), `promoteMember` **não protege `guild.owner_id`** — qualquer co-líder pode rebaixar o fundador da guilda para `MEMBER` e sequestrar a gestão da guilda.

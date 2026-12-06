@@ -629,6 +629,19 @@ export async function promoteMember(guildId: string, targetUserId: string, newRo
             return { success: false, error: "Apenas líderes podem alterar cargos." };
         }
 
+        const guild = await prisma.guild.findUnique({
+            where: { id: guildId },
+            select: { owner_id: true },
+        });
+
+        if (!guild) {
+            return { success: false, error: "Guilda não encontrada." };
+        }
+
+        if (guild.owner_id === targetUserId) {
+            return { success: false, error: "Não é possível alterar o cargo do fundador da guilda." };
+        }
+
         await prisma.guildMember.update({
             where: {
                 guild_id_user_id: {
@@ -805,6 +818,20 @@ export async function getGuildByInviteCode(inviteCode: string) {
  */
 export async function getGuildStats(guildId: string) {
     try {
+        const session = await auth();
+        if (!session?.user?.id) return null;
+
+        const membership = await prisma.guildMember.findUnique({
+            where: {
+                guild_id_user_id: {
+                    guild_id: guildId,
+                    user_id: session.user.id,
+                },
+            },
+            select: { id: true },
+        });
+        if (!membership) return null;
+
         const guild = await prisma.guild.findUnique({
             where: { id: guildId },
             include: {

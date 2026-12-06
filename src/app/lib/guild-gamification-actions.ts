@@ -5,130 +5,8 @@ import { auth } from "@/auth";
 import { revalidatePath } from "next/cache";
 import { getActiveGuild } from "@/app/lib/guild-actions";
 import { GUILD_REWARDS_CATALOG, isGuildRewardUnlocked } from "@/lib/constants/guild-rewards";
-import { computeGuildGamificationData } from "@/lib/guild-gamification-utils";
-import {
-  recalculateGuildXPAndLevelCore,
-  recalculateGuildsXPForUsersCore,
-} from "@/lib/guild-gamification-sync";
+import { recalculateAllGuildsXPAndLevelCore } from "@/lib/guild-gamification-sync";
 import { isRandomizerPlayer } from "@/lib/randomizer-players";
-
-/**
- * Recalcula e persiste o XP total e nível de uma guilda com base nas conquistas coletivas dos membros,
- * considerando a unicidade de cada quest (categoria + horas HLTB + platina proporcional)
- * e o Bônus de Sinergia Co-op quando ambos/múltiplos membros concluem a mesma quest.
- */
-export async function recalculateGuildXPAndLevel(guildId: string): Promise<{
-  success: boolean;
-  xpPoints: number;
-  level: number;
-  breakdown?: {
-    gamesXP: number;
-    coopSynergyXP: number;
-    reviewsXP: number;
-    contractsXP: number;
-    coopGamesCount: number;
-  };
-  error?: string;
-}> {
-  const res = await recalculateGuildXPAndLevelCore(guildId);
-
-  if (res.success) {
-    try {
-      revalidatePath("/guild");
-      revalidatePath("/");
-    } catch {
-      // Ignora erro de revalidatePath quando invocado via scripts CLI fora do contexto Next.js
-    }
-  }
-
-  return res;
-}
-
-/**
- * Recalcula XP total e nível de TODAS as guildas vinculadas aos usuários informados.
- */
-export async function recalculateGuildsXPForUsers(
-  userIds: string[]
-): Promise<{ guildIds: string[]; updatedCount: number }> {
-  const res = await recalculateGuildsXPForUsersCore(userIds);
-
-  if (res.updatedCount > 0) {
-    try {
-      revalidatePath("/guild");
-      revalidatePath("/");
-    } catch {
-      // Ignora erro de revalidatePath quando invocado via scripts CLI fora do contexto Next.js
-    }
-  }
-
-  return res;
-}
-
-/**
- * Recalcula XP total e nível de TODAS as guildas em que o usuário é membro.
- */
-export async function recalculateUserGuildsXPAndLevel(
-  userId: string
-): Promise<{ guildIds: string[]; updatedCount: number }> {
-  return recalculateGuildsXPForUsers([userId]);
-}
-
-/**
- * Recalcula e atualiza XP total e nível de TODAS as guildas em lote.
- * Elimina consultas N+1 trazendo dados consolidados e persistindo em transações por chunks.
- */
-export async function recalculateAllGuildsXPAndLevel(chunkSize = 50): Promise<{ count: number }> {
-  const guilds = await prisma.guild.findMany({
-    include: {
-      members: {
-        include: {
-          user: {
-            include: {
-              gameProgress: {
-                where: { status: "COMPLETED" },
-                include: { game: true },
-              },
-              reviews: true,
-              contractProgresses: {
-                where: { status: "COMPLETED" },
-              },
-            },
-          },
-        },
-      },
-    },
-  });
-
-  if (guilds.length === 0) {
-    return { count: 0 };
-  }
-
-  const updates = guilds.map((guild) => {
-    const { totalGuildXP, newLevel } = computeGuildGamificationData(guild);
-    return {
-      id: guild.id,
-      xp_points: totalGuildXP,
-      level: newLevel,
-    };
-  });
-
-  for (let i = 0; i < updates.length; i += chunkSize) {
-    const chunk = updates.slice(i, i + chunkSize);
-    await prisma.$transaction(
-      chunk.map((item) =>
-        prisma.guild.update({
-          where: { id: item.id },
-          data: {
-            xp_points: item.xp_points,
-            level: item.level,
-          },
-        })
-      )
-    );
-  }
-
-  return { count: updates.length };
-}
 
 /**
  * Backfill script helper to recalculate XP & Levels for all guilds.
@@ -141,7 +19,7 @@ export async function runBackfillGuildXP(): Promise<{ success: boolean; count?: 
   }
 
   try {
-    const { count } = await recalculateAllGuildsXPAndLevel();
+    const { count } = await recalculateAllGuildsXPAndLevelCore();
     try {
       revalidatePath("/guild");
       revalidatePath("/");

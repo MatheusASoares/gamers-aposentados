@@ -6,7 +6,7 @@ import {
     recalculateUserXPAndLevel,
     recalculateAllUsersXPAndLevel,
 } from "../src/app/lib/xp-engine";
-import { recalculateAllGuildsXPAndLevel } from "../src/app/lib/guild-gamification-actions";
+import { recalculateAllGuildsXPAndLevelCore as recalculateAllGuildsXPAndLevel } from "../src/lib/guild-gamification-sync";
 import { prisma } from "../src/lib/prisma";
 
 test.describe("XP and Gamification System", () => {
