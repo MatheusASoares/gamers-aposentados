@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import Google from "next-auth/providers/google";
 import { PrismaAdapter } from "@auth/prisma-adapter";
+import { hydrateTokenFromDatabase } from "@/lib/jwt-session-sync";
 
 // const prisma = new PrismaClient(); // Removed
 
@@ -29,6 +30,22 @@ export const { auth, signIn, signOut, handlers } = NextAuth({
         strategy: "jwt",
         maxAge: 30 * 24 * 60 * 60, // 30 dias de inatividade
         updateAge: 24 * 60 * 60, // renova o token 1x por dia
+    },
+    callbacks: {
+        ...authConfig.callbacks,
+        async jwt(params) {
+            const baseToken = authConfig.callbacks.jwt
+                ? await authConfig.callbacks.jwt(params)
+                : params.token;
+
+            // Zero Trust: em trigger === "update", ignora completamente `params.session` do cliente
+            // e re-hidrata claims exclusivamente a partir do PostgreSQL.
+            if (params.trigger === "update" && baseToken.sub) {
+                return hydrateTokenFromDatabase(baseToken);
+            }
+
+            return baseToken;
+        },
     },
     providers: [
         Google({

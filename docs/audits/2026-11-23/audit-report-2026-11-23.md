@@ -81,13 +81,21 @@ Todos os itens pendentes de `docs/audits/2026-11-06/audit-report-2026.md` foram 
 
 ---
 
-### 1.4 Revalidação para Rota Inexistente (`/dashboard`) e Dessincronização Sistêmica de XP de Guilda
+### 1.4 [RESOLVIDO] Revalidação para Rota Inexistente (`/dashboard`) e Dessincronização Sistêmica de XP de Guilda
 * **Arquivos:**
-  - [`src/app/lib/notice-board-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/notice-board-actions.ts#L359-L364) (e L489–494, L257–263)
-  - [`src/app/lib/review-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/review-actions.ts#L82) (e L128, L191)
-  - [`src/app/lib/quest-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/quest-actions.ts#L60-L69) (e L116–125, L199)
-  - [`src/app/lib/gamification-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/gamification-actions.ts#L52-L61)
+  - [`src/lib/guild-gamification-sync.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/guild-gamification-sync.ts)
+  - [`src/app/lib/guild-gamification-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/guild-gamification-actions.ts)
+  - [`src/app/lib/notice-board-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/notice-board-actions.ts)
+  - [`src/app/lib/review-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/review-actions.ts)
+  - [`src/app/lib/quest-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/quest-actions.ts)
+  - [`src/app/lib/gamification-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/gamification-actions.ts)
+  - [`src/app/lib/personal-quest-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/personal-quest-actions.ts), [`pool-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/pool-actions.ts), [`special-game-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/special-game-actions.ts)
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-1-4-revalidation-guild-xp-sync.spec.ts`)
 * **Severidade:** 🔴 **Crítica (Cache Stale & Gamificação Inconsistente)**
+* **Solução Aplicada:**
+  - Removidas todas as chamadas `revalidatePath` para rotas inexistentes (`/dashboard`, `/dashboard/reviews`, `/games/:id`, `/leaderboard`) em 8 arquivos de Server Actions, substituindo pelas rotas reais (`/`, `/board`, `/quests`, `/profile`, `/guild`).
+  - Criado `recalculateGuildsXPForUsers` / `recalculateUserGuildsXPAndLevel` (com módulo puro em `src/lib/guild-gamification-sync.ts`) e acionado em `createReview`, `updateReview`, `deleteReview`, `completeContractAction`, `uncompleteContractAction`, `clearNoticeBoardAction`, `updateQuestProgress`, `completeQuest`, `dropQuest` e `claimPlatinumBonus` para todas as guildas do usuário.
+  - `clearNoticeBoardAction` agora preserva `COMPLETED`/`DROPPED` e outras guildas (zera apenas `ACTIVE` da guilda ativa e recalcula XP das guildas afetadas); `completeContractAction` usa `upsert` e `uncompleteContractAction` aplica trava LIFO.
 * **Detalhes:**
   1. **Rota `/dashboard` Não Existe:** O app usa `/` (`src/app/(main)/page.tsx`) e `/board`, `/reviews`. Porém `completeContractAction` (L363) e `uncompleteContractAction` (L493) chamam **apenas** `revalidatePath("/dashboard")` — deixando `/`, `/board`, `/profile` e `/guild` com cache obsoleto. O mesmo padrão aparece em 20+ ocorrências (`revalidatePath("/dashboard")` e `revalidatePath("/dashboard/reviews")`).
   2. **XP da Guilda Nunca Recalculado em Contratos, Reviews e Drops:** `computeGuildGamificationData` (`src/lib/guild-gamification-utils.ts:171-174`) soma `+100 XP` por review e `+50 XP` por contrato concluído, mas `createReview`, `updateReview`, `deleteReview`, `completeContractAction`, `uncompleteContractAction` e `dropQuest` **nunca** chamam `recalculateGuildXPAndLevel`.
@@ -97,7 +105,9 @@ Todos os itens pendentes de `docs/audits/2026-11-06/audit-report-2026.md` foram 
 
 ---
 
-### 1.5 Bugs de Integridade em Pools, Guildas, Auth e UI (Alta / Média Severidade)
+### 1.5 [RESOLVIDO] Bugs de Integridade em Pools, Guildas, Auth e UI (Alta / Média Severidade)
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-1-5-lote-1-integrity.spec.ts` e `tests/item-1-5-lote-2-polish.spec.ts`)
+* **Solução Aplicada:** Corrigidos os 13 itens em dois lotes — **Lote 1 (`1.5.1`–`1.5.6`)**: isolamento do fallback de Fundadores, bloqueio de espectadores em `saveSelections`, lock `FOR UPDATE` + status `OPEN` em `removeEntry`, lock + revalidação + flags especiais em `insertSpecialGame`, bloqueio de dono único em `leaveGuild`, e normalização/lookup case-insensitive de e-mail; **Lote 2 (`1.5.7`–`1.5.13`)**: nota `>= 8` no Oráculo, validação de `steamAppId` (`src/lib/steam-app-id.ts` → `400`), sync de slider via `useEffect`, envio de descrição vazia, contagem dinâmica/fallback no banner de Pausa Ativa, retry `P2002` + unicidade de `invite_code` em `createGuild`, e suporte a `{ guild_id: null }` em `getRandomizerStatus`.
 
 | # | Severidade | Arquivo & Linhas | Descrição do Bug |
 | :--- | :--- | :--- | :--- |
@@ -119,10 +129,12 @@ Todos os itens pendentes de `docs/audits/2026-11-06/audit-report-2026.md` foram 
 
 ## 🔒 2. Vulnerabilidades e Falhas de Segurança (OWASP 2025)
 
-### 2.1 Escalação de Privilégio via Callback `jwt` (`trigger === "update"`)
-* **Arquivo:** [`src/auth.config.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/auth.config.ts#L67-L78)
+### 2.1 [RESOLVIDO] Escalação de Privilégio via Callback `jwt` (`trigger === "update"`)
+* **Arquivos:** [`src/auth.config.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/auth.config.ts#L37-L70), [`src/auth.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/auth.ts#L33-L49), [`src/lib/jwt-session-sync.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/jwt-session-sync.ts)
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-2-1-jwt-privilege-escalation.spec.ts`)
 * **Severidade:** 🔴 **Crítica (OWASP A01 / A07 — Broken Access Control & Auth Failures)**
-* **Descrição:**
+* **Solução Aplicada:** Removido o bloco `if (trigger === "update")` de `auth.config.ts` que aceitava claims enviadas pelo cliente; em `auth.ts`, `trigger === "update"` passa a ignorar `params.session` e re-hidratar todas as claims diretamente do PostgreSQL via `hydrateTokenFromDatabase`.
+* **Descrição (Original):**
   ```typescript
   if (trigger === "update") {
       const s = session?.user ? { ...session, ...session.user } : session;
@@ -135,12 +147,15 @@ Todos os itens pendentes de `docs/audits/2026-11-06/audit-report-2026.md` foram 
 
 ---
 
-### 2.2 Vazamento de Hash de Senha (`password` Bcrypt) e E-mails de Usuários para o Cliente
+### 2.2 [RESOLVIDO] Vazamento de Hash de Senha (`password` Bcrypt) e E-mails de Usuários para o Cliente
 * **Arquivos:**
-  - [`src/app/api/pools/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/pools/route.ts#L68) (e L80)
-  - [`src/app/(main)/page.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/(main)/page.tsx#L60) (e L72, L182, L193, L204, L212)
+  - [`src/app/api/pools/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/pools/route.ts#L10-L92)
+  - [`src/app/(main)/page.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/(main)/page.tsx#L23-L355)
+  - [`src/components/dashboard/Leaderboard.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/dashboard/Leaderboard.tsx#L9-L15)
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-2-2-sensitive-data-leak.spec.ts`)
 * **Severidade:** 🔴 **Crítica (OWASP A01 / A04 — Sensitive Data Exposure)**
-* **Descrição:**
+* **Solução Aplicada:** Substituídos todos os `user: true` e `nominator: true` por `select` explícito (`PUBLIC_POOL_USER_SELECT` / `PUBLIC_USER_SELECT` com apenas `id`, `name`, `username`, `image`), aplicado o mesmo `select` em `activeUsers` e removido `email` de `playersStats` / `PlayerStats`.
+* **Descrição (Original):**
   1. Em `GET /api/pools`, `include: { entries: { include: { game: true, user: true } } }` serializa **todos os campos** de `User` — incluindo `password` (hash bcrypt!) e `email` — diretamente na resposta JSON da API.
   2. Em `src/app/(main)/page.tsx`, as queries de `latestMainPool`, `latestSidePool`, `userActiveMainProgress`, `userActiveSideProgress`, `fallbackMainProgress` e `fallbackSideProgress` usam `include: { nominator: true }` e passam os objetos **inteiros** como props para os Client Components `<ActiveQuestHero>` e `<SideQuestBar>`. O Next.js serializa o objeto `nominator` completo — **incluindo o hash `password` e `email` do usuário que indicou o jogo** — no payload RSC Flight enviado ao navegador!
   3. Além disso, `page.tsx:335` passa o `email` de todos os membros ativos ao Client Component `<Leaderboard>`.

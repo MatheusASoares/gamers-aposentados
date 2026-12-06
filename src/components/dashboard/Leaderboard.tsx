@@ -9,7 +9,6 @@ import { cn } from "@/lib/utils";
 export interface PlayerStats {
     id: string;
     name: string;
-    email: string;
     image: string | null;
     goldMedals: number;   // Main Quests completadas
     silverMedals: number; // Side Quests completadas

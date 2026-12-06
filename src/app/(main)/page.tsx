@@ -20,6 +20,13 @@ import {
     buildProgressQuestTypeWhere,
 } from "@/lib/quest-validation";
 
+const PUBLIC_USER_SELECT = {
+    id: true,
+    name: true,
+    username: true,
+    image: true,
+} as const;
+
 export default async function DashboardPage() {
     const session = await auth();
 
@@ -61,7 +68,7 @@ export default async function DashboardPage() {
                       winner_game_id: { not: null },
                   },
                   orderBy: { created_at: "desc" },
-                  include: { winner_game: { include: { nominator: true } } },
+                  include: { winner_game: { include: { nominator: { select: PUBLIC_USER_SELECT } } } },
               })
             : Promise.resolve(null),
         // Active Side Quest (Strictly Guild Isolated)
@@ -73,7 +80,7 @@ export default async function DashboardPage() {
                       winner_game_id: { not: null },
                   },
                   orderBy: { created_at: "desc" },
-                  include: { winner_game: { include: { nominator: true } } },
+                  include: { winner_game: { include: { nominator: { select: PUBLIC_USER_SELECT } } } },
               })
             : Promise.resolve(null),
         // [BY DESIGN]: Random Reviews (ORDER BY RANDOM) seleciona 5 reviews aleatórias de todo o histórico da comunidade.
@@ -113,7 +120,7 @@ export default async function DashboardPage() {
                   },
                   orderBy: { updated_at: "desc" },
                   take: 5,
-                  include: { game: true, user: true },
+                  include: { game: true, user: { select: PUBLIC_USER_SELECT } },
               })
             : Promise.resolve([]),
         // Recent Progress (Strictly Guild Members)
@@ -125,7 +132,7 @@ export default async function DashboardPage() {
                   },
                   orderBy: { updated_at: "desc" },
                   take: 10,
-                  include: { game: true, user: true },
+                  include: { game: true, user: { select: PUBLIC_USER_SELECT } },
               })
             : Promise.resolve([]),
         // Recent Nominations (Strictly Guild Members)
@@ -136,7 +143,7 @@ export default async function DashboardPage() {
                   },
                   orderBy: { created_at: "desc" },
                   take: 5,
-                  include: { nominator: true },
+                  include: { nominator: { select: PUBLIC_USER_SELECT } },
               })
             : Promise.resolve([]),
         // Completed progress for medals count (Strictly Guild Members)
@@ -147,8 +154,7 @@ export default async function DashboardPage() {
                       user_id: { in: activeGuild.members.map((m) => m.userId) },
                   },
                   include: {
-                      game: true,
-                      user: true,
+                      game: { select: { id: true, quest_type: true } },
                   },
               })
             : Promise.resolve([]),
@@ -160,6 +166,7 @@ export default async function DashboardPage() {
                           in: activeGuild.members.filter((m) => m.isActive).map((m) => m.userId),
                       },
                   },
+                  select: PUBLIC_USER_SELECT,
               })
             : Promise.resolve([]),
         // Fetch pending special game proposals for active pause voting
@@ -183,7 +190,7 @@ export default async function DashboardPage() {
                       ...buildProgressQuestTypeWhere("MAIN_QUEST"),
                   },
                   orderBy: { updated_at: "desc" },
-                  include: { game: { include: { nominator: true } } },
+                  include: { game: { include: { nominator: { select: PUBLIC_USER_SELECT } } } },
               })
             : null,
         userId
@@ -194,7 +201,7 @@ export default async function DashboardPage() {
                       ...buildProgressQuestTypeWhere("SIDE_QUEST"),
                   },
                   orderBy: { updated_at: "desc" },
-                  include: { game: { include: { nominator: true } } },
+                  include: { game: { include: { nominator: { select: PUBLIC_USER_SELECT } } } },
               })
             : null,
     ]);
@@ -205,7 +212,7 @@ export default async function DashboardPage() {
                   where: {
                       user_id_game_id: { user_id: userId, game_id: latestMainPool.winner_game_id },
                   },
-                  include: { game: { include: { nominator: true } } },
+                  include: { game: { include: { nominator: { select: PUBLIC_USER_SELECT } } } },
               })
             : null,
         !userActiveSideProgress && latestSidePool?.winner_game_id && userId
@@ -213,7 +220,7 @@ export default async function DashboardPage() {
                   where: {
                       user_id_game_id: { user_id: userId, game_id: latestSidePool.winner_game_id },
                   },
-                  include: { game: { include: { nominator: true } } },
+                  include: { game: { include: { nominator: { select: PUBLIC_USER_SELECT } } } },
               })
             : null,
     ]);
@@ -325,8 +332,7 @@ export default async function DashboardPage() {
 
     // Build players stats for FilaDoInss leaderboard
     const playersStats: PlayerStats[] = activeUsers.map((user) => {
-        const email = user.email || "";
-        const name = user.name || user.username || email.split("@")[0] || "Jogador";
+        const name = user.name || user.username || "Jogador";
         const image = user.image || null;
 
         const userCompleted = completedProgresses.filter((p) => p.user_id === user.id);
@@ -340,7 +346,6 @@ export default async function DashboardPage() {
         return {
             id: user.id,
             name,
-            email,
             image,
             goldMedals,
             silverMedals,

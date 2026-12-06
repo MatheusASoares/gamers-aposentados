@@ -7,6 +7,13 @@ import { Prisma } from "@prisma/client";
 import { getFounderGuildSlugs } from "@/lib/randomizer-players";
 import { executeRoll } from "@/app/lib/pool-actions";
 
+const PUBLIC_POOL_USER_SELECT = {
+    id: true,
+    name: true,
+    username: true,
+    image: true,
+} as const;
+
 const mapPoolInput = (input: Partial<Prisma.PoolUncheckedCreateInput> & { type?: string }) => {
     const data: Partial<Prisma.PoolUncheckedCreateInput> = {};
     if (input.type !== undefined) data.type = input.type as Prisma.PoolCreateInput["type"];
@@ -65,7 +72,7 @@ export async function getUserPools(userId: string | undefined | null, poolId?: s
                 id: poolId,
                 ...guildFilter,
             },
-            include: { entries: { include: { game: true, user: true } }, winner_game: true },
+            include: { entries: { include: { game: true, user: { select: PUBLIC_POOL_USER_SELECT } } }, winner_game: true },
         });
 
         if (!pool) {
@@ -77,7 +84,7 @@ export async function getUserPools(userId: string | undefined | null, poolId?: s
     const pools = await prisma.pool.findMany({
         where: guildFilter,
         orderBy: { created_at: "desc" },
-        include: { entries: { include: { game: true, user: true } }, winner_game: true },
+        include: { entries: { include: { game: true, user: { select: PUBLIC_POOL_USER_SELECT } } }, winner_game: true },
     });
 
     return { status: 200, body: pools };

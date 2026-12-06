@@ -37,6 +37,7 @@ export const authConfig = {
         async session({ session, token }) {
             if (token.sub && session.user) {
                 session.user.id = token.sub;
+                if (token.name !== undefined) session.user.name = (token.name as string | null) ?? session.user.name;
                 session.user.username = token.username as string;
                 session.user.role = (token.role as "GUILD_MASTER" | "MEMBER") || "MEMBER";
                 session.user.notice_board_tokens = typeof token.notice_board_tokens === "number" ? token.notice_board_tokens : 2;
@@ -50,9 +51,10 @@ export const authConfig = {
             }
             return session;
         },
-        async jwt({ token, user, trigger, session }) {
+        async jwt({ token, user }) {
             if (user) {
                 token.sub = user.id;
+                token.name = user.name;
                 token.username = user.username;
                 token.role = user.role || "MEMBER";
                 token.notice_board_tokens = typeof user.notice_board_tokens === "number" ? user.notice_board_tokens : 2;
@@ -63,18 +65,6 @@ export const authConfig = {
                 token.equipped_title = user.equipped_title || null;
                 token.equipped_banner = user.equipped_banner || null;
                 token.equipped_theme = user.equipped_theme || "cyberpunk";
-            }
-            if (trigger === "update") {
-                const s = session?.user ? { ...session, ...session.user } : session;
-                if (s?.username) token.username = s.username;
-                if (s?.role) token.role = s.role;
-                if (s?.notice_board_tokens !== undefined) token.notice_board_tokens = s.notice_board_tokens;
-                if (s?.ai_cooldown_until !== undefined) token.ai_cooldown_until = s.ai_cooldown_until;
-                if (s?.image) token.image = s.image;
-                if (s?.equipped_frame !== undefined) token.equipped_frame = s.equipped_frame;
-                if (s?.equipped_title !== undefined) token.equipped_title = s.equipped_title;
-                if (s?.equipped_banner !== undefined) token.equipped_banner = s.equipped_banner;
-                if (s?.equipped_theme !== undefined) token.equipped_theme = s.equipped_theme;
             }
             return token;
         },
