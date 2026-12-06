@@ -20,6 +20,8 @@ test.describe("Item 2.8 — Hardening de Infraestrutura e Defense-in-Depth", () 
     ]) {
       expect(configSrc).toContain(header);
     }
+    expect(configSrc).toContain("https://*.isthereanydeal.com");
+    expect(configSrc).toContain("https://*.steamstatic.com");
   });
 
   test("rate-limiter, upload, user-actions e 9 APIs aplicam anti-spoofing, rate limit e ocultam details internos", () => {
