@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
+import { isValidScreenshotUrl } from "@/lib/file-validation";
 import type { GameSearchResult } from "@/components/ui/game-autocomplete";
 
 const UpdateProfileSchema = z.object({
@@ -15,7 +16,12 @@ const UpdateProfileSchema = z.object({
 export async function updateProfileImage(imageUrl: string) {
     const session = await auth();
     if (!session?.user?.id) return { success: false, error: "Unauthorized" };
-    if (!imageUrl.startsWith("https://")) return { success: false, error: "Invalid image URL" };
+    if (!isValidScreenshotUrl(imageUrl)) {
+        return {
+            success: false,
+            error: "URL de imagem não permitida. Apenas imagens enviadas pelo sistema ou de provedores autorizados são aceitas.",
+        };
+    }
 
     try {
         await prisma.user.update({

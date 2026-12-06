@@ -19,10 +19,10 @@ const screenshotUrlSchema = z.string().refine(
 );
 
 const baseReviewSchema = z.object({
-    rating: z.number().min(0, "A nota deve ser no mínimo 0").max(10, "A nota deve ser no máximo 10"),
-    difficulty: z.number().min(1, "A dificuldade deve ser no mínimo 1").max(5, "A dificuldade deve ser no máximo 5").optional(),
-    hoursPlayed: z.number().min(0, "Horas jogadas não podem ser negativas").optional(),
-    reviewText: z.string().optional(),
+    rating: z.number().int("A nota deve ser um número inteiro").min(0, "A nota deve ser no mínimo 0").max(10, "A nota deve ser no máximo 10"),
+    difficulty: z.number().int("A dificuldade deve ser um número inteiro").min(1, "A dificuldade deve ser no mínimo 1").max(5, "A dificuldade deve ser no máximo 5").optional(),
+    hoursPlayed: z.number().int("Horas jogadas devem ser um número inteiro").min(0, "Horas jogadas não podem ser negativas").max(10000, "Horas jogadas inválidas").optional(),
+    reviewText: z.string().max(10000, "A review deve ter no máximo 10.000 caracteres").optional(),
     screenshots: z.array(screenshotUrlSchema).max(10, "Máximo de 10 screenshots por review").optional(),
 });
 
@@ -51,6 +51,20 @@ export async function createReview(params: CreateReviewParams) {
 
         const userId = session.user.id;
         const { gameId, rating, difficulty, hoursPlayed, reviewText, screenshots } = validation.data;
+
+        const completedProgress = await prisma.gameProgress.findUnique({
+            where: {
+                user_id_game_id: {
+                    user_id: userId,
+                    game_id: gameId,
+                },
+            },
+            select: { status: true },
+        });
+
+        if (!completedProgress || completedProgress.status !== "COMPLETED") {
+            return { success: false, error: "Você só pode avaliar jogos que concluiu." };
+        }
 
         // Verifica se o usuário já fez review deste jogo (regra de negócio opcional, mas boa)
         const existingReview = await prisma.review.findFirst({

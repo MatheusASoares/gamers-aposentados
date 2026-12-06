@@ -202,19 +202,28 @@ Todos os itens pendentes de `docs/audits/2026-11-06/audit-report-2026.md` foram 
 
 ---
 
-### 2.6 Bypass de Cosméticos Bloqueados & Injeção de Strings/URLs Arbitrárias
-* **Arquivos:** [`src/app/lib/gamification-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/gamification-actions.ts#L118-L187), [`src/app/lib/guild-gamification-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/guild-gamification-actions.ts#L212-L250), [`src/app/lib/user-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/user-actions.ts#L18)
+### 2.6 [RESOLVIDO] Bypass de Cosméticos Bloqueados & Injeção de Strings/URLs Arbitrárias
+* **Arquivos:** [`src/app/lib/gamification-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/gamification-actions.ts#L98-L195), [`src/app/lib/guild-gamification-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/guild-gamification-actions.ts#L74-L125), [`src/app/lib/user-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/user-actions.ts#L15-L35)
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-2-6-cosmetics-url-validation.spec.ts`)
 * **Severidade:** 🟠 **Alta (OWASP A01 / A06)**
-* **Descrição:**
+* **Solução Aplicada:** `equipFrame`, `equipBanner`, `equipTheme` e os 4 campos de `equipGuildCosmeticsAction` passaram a rejeitar explicitamente qualquer valor fora de `REWARDS_CATALOG` / `GUILD_REWARDS_CATALOG` (mantendo apenas `"cyberpunk"` e `"Guilda Recruta"` como padrões nível 1) antes de checar desbloqueio por nível; `updateProfileImage` passou a validar via `isValidScreenshotUrl` (`src/lib/file-validation.ts`).
+* **Descrição (Original):**
   - `equipFrame`, `equipBanner`, `equipTheme` e todos os 4 campos de `equipGuildCosmeticsAction` validam `if (item && !isRewardUnlocked(...))` em vez de `if (!item || !isRewardUnlocked(...))` (como `equipTitle:93` faz corretamente). Qualquer string ou URL externa fora do catálogo passa silenciosamente e é salva no banco (e no cookie `gp_theme`).
   - `updateProfileImage` (`user-actions.ts:18`) checa apenas `imageUrl.startsWith("https://")` em vez de usar a allowlist `isValidScreenshotUrl` (`src/lib/file-validation.ts`), permitindo tracking pixels de domínios arbitrários.
 
 ---
 
-### 2.7 Exploit de XP Infinito, Prompt Injection e Ausência de Rate Limiting em APIs
-* **Arquivos:** [`src/app/api/games/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/games/route.ts#L43-L99), [`src/app/api/ai/hltb/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/ai/hltb/route.ts#L98-L230), [`src/app/api/deals/tracked/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/deals/tracked/route.ts#L7-L32), [`src/app/lib/review-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/review-actions.ts#L36-L79), [`src/app/api/pools/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/pools/route.ts#L110-L194)
+### 2.7 [RESOLVIDO] Exploit de XP Infinito, Prompt Injection e Ausência de Rate Limiting em APIs
+* **Arquivos:** [`src/lib/rate-limiter.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/rate-limiter.ts), [`src/app/api/games/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/games/route.ts), [`src/app/api/ai/hltb/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/ai/hltb/route.ts), [`src/app/lib/review-actions.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/review-actions.ts), [`src/app/api/deals/tracked/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/deals/tracked/route.ts), [`src/app/api/pools/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/pools/route.ts)
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-2-7-xp-exploit-validation-ratelimit.spec.ts`)
 * **Severidade:** 🟠 **Alta (OWASP A01 / A05 / A06)**
-* **Descrição:**
+* **Solução Aplicada:**
+  - `POST/PUT /api/games`: schemas Zod com `hltbTime` inteiro `1..500`, `coverUrl` validada via `isValidScreenshotUrl` e bloqueio de edição de jogos já vinculados a outros usuários (exceto `GUILD_MASTER`).
+  - `POST /api/ai/hltb`: rate limit por usuário (`aiHltbRateLimiter`, 5 req/min quando há chamada à IA), sanitização/limite de `120` chars nos títulos, serialização `JSON.stringify` no prompt e gravação restrita a títulos solicitados com `mainStory` inteiro `1..500`.
+  - `createReview` / `updateReview`: `.int()` em notas/dificuldade/horas, `.max(10000)` em `reviewText` e exigência de `GameProgress.status === "COMPLETED"` em `createReview`.
+  - `POST /api/deals/tracked`: exige `auth()` (`401`) e valida lote com Zod até `.max(100)` itens.
+  - `GET/POST/PUT /api/pools`: retorna `404` quando `!activeGuild && poolId`, aplica Zod em `POST`/`PUT` e impede alterar/reabrir potes `CLOSED`.
+* **Descrição (Original):**
   1. **`POST/PUT /api/games`:** Sem validação Zod. Qualquer usuário pode criar ou editar um jogo com `hltbTime: 999999` e depois chamar `completeQuest(game.id)` para atingir **Nível 999 instantaneamente** (além de poder renomear/corromper jogos globais usados por outras guildas).
   2. **`POST /api/ai/hltb`:** Sem rate limit (permite exaurir facilmente a cota free de 15 RPM do Gemini). Interpola `titles` sem limite de tamanho direto no prompt (prompt injection) e grava `aiResult.title` / `aiResult.mainStory` direto no banco sem conferir se o título estava na requisição nem se `mainStory` é inteiro seguro (`1..500` — floats como `5.5` derrubam a transação Prisma).
   3. **`createReview` (`review-actions.ts:36-79`):** Não valida no servidor se o usuário concluiu (`COMPLETED`) o jogo (permite farmar +250 XP por review forjada), nem exige `.int()` em `rating`, `difficulty`, `hoursPlayed` (floats causam erro Prisma) ou `.max()` em `reviewText`.

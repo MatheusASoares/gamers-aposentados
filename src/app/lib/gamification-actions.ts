@@ -101,10 +101,14 @@ export async function equipFrame(frameUrl: string | null): Promise<{ success: bo
   if (!session?.user?.id) return { success: false, error: "Unauthorized" };
 
   try {
-    if (frameUrl) {
+    if (frameUrl !== null) {
       const user = await prisma.user.findUnique({ where: { id: session.user.id }, select: { level: true } });
+      if (!user) return { success: false, error: "User not found" };
       const frameItem = REWARDS_CATALOG.find((r) => r.type === "FRAME" && r.assetUrl === frameUrl);
-      if (frameItem && user && !isRewardUnlocked(frameItem.level, user.level)) {
+      if (!frameItem) {
+        return { success: false, error: "Moldura inválida." };
+      }
+      if (!isRewardUnlocked(frameItem.level, user.level)) {
         return { success: false, error: `Moldura trancada. Requer Nível ${frameItem.level}` };
       }
     }
@@ -130,10 +134,14 @@ export async function equipBanner(bannerId: string | null): Promise<{ success: b
   if (!session?.user?.id) return { success: false, error: "Unauthorized" };
 
   try {
-    if (bannerId) {
+    if (bannerId !== null) {
       const user = await prisma.user.findUnique({ where: { id: session.user.id }, select: { level: true } });
+      if (!user) return { success: false, error: "User not found" };
       const bannerItem = REWARDS_CATALOG.find((r) => r.type === "BANNER" && r.id === bannerId);
-      if (bannerItem && user && !isRewardUnlocked(bannerItem.level, user.level)) {
+      if (!bannerItem) {
+        return { success: false, error: "Banner inválido." };
+      }
+      if (!isRewardUnlocked(bannerItem.level, user.level)) {
         return { success: false, error: `Banner trancado. Requer Nível ${bannerItem.level}` };
       }
     }
@@ -158,11 +166,19 @@ export async function equipTheme(themeId: string): Promise<{ success: boolean; e
   const session = await auth();
   if (!session?.user?.id) return { success: false, error: "Unauthorized" };
 
+  if (!themeId || typeof themeId !== "string") {
+    return { success: false, error: "Tema inválido." };
+  }
+
   try {
-    if (themeId && themeId !== "cyberpunk") {
+    if (themeId !== "cyberpunk") {
       const user = await prisma.user.findUnique({ where: { id: session.user.id }, select: { level: true } });
+      if (!user) return { success: false, error: "User not found" };
       const themeItem = REWARDS_CATALOG.find((r) => r.type === "THEME" && r.id === themeId);
-      if (themeItem && user && !isRewardUnlocked(themeItem.level, user.level)) {
+      if (!themeItem) {
+        return { success: false, error: "Tema inválido." };
+      }
+      if (!isRewardUnlocked(themeItem.level, user.level)) {
         return { success: false, error: `Tema trancado. Requer Nível ${themeItem.level}` };
       }
     }

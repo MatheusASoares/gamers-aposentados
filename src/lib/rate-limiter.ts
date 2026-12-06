@@ -97,6 +97,11 @@ export class InMemoryRateLimiter {
 export const authRateLimiter = new InMemoryRateLimiter();
 
 /**
+ * Instância singleton dedicada para consultas de HLTB via IA
+ */
+export const aiHltbRateLimiter = new InMemoryRateLimiter();
+
+/**
  * Extrai o IP do cliente a partir dos cabeçalhos do Next.js de forma resiliente.
  */
 export async function getClientIp(): Promise<string> {

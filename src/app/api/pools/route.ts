@@ -4,8 +4,32 @@ import { NextResponse } from "next/server";
 import { prisma } from "../../../lib/prisma";
 import { auth } from "@/auth";
 import { Prisma } from "@prisma/client";
+import { z } from "zod";
 import { getFounderGuildSlugs } from "@/lib/randomizer-players";
 import { executeRoll } from "@/app/lib/pool-actions";
+
+const CreatePoolSchema = z.object({
+    type: z.enum(["MAIN_QUEST", "SIDE_QUEST"]),
+    month: z.number().int().min(1).max(12).optional().nullable(),
+    year: z.number().int().min(2000).max(2100).optional().nullable(),
+    entries: z
+        .array(
+            z.object({
+                gameId: z.string().min(1),
+                userId: z.string().min(1),
+            }),
+        )
+        .max(50, "Máximo de 50 entradas por pote")
+        .optional(),
+});
+
+const UpdatePoolSchema = z.object({
+    id: z.string().min(1, "ID is required"),
+    action: z.enum(["draw"]).optional(),
+    type: z.enum(["MAIN_QUEST", "SIDE_QUEST"]).optional(),
+    month: z.number().int().min(1).max(12).optional().nullable(),
+    year: z.number().int().min(2000).max(2100).optional().nullable(),
+});
 
 const PUBLIC_POOL_USER_SELECT = {
     id: true,
@@ -14,12 +38,15 @@ const PUBLIC_POOL_USER_SELECT = {
     image: true,
 } as const;
 
-const mapPoolInput = (input: Partial<Prisma.PoolUncheckedCreateInput> & { type?: string }) => {
+const mapPoolInput = (input: {
+    type?: "MAIN_QUEST" | "SIDE_QUEST";
+    month?: number | null;
+    year?: number | null;
+}) => {
     const data: Partial<Prisma.PoolUncheckedCreateInput> = {};
-    if (input.type !== undefined) data.type = input.type as Prisma.PoolCreateInput["type"];
+    if (input.type !== undefined) data.type = input.type;
     if (input.month !== undefined) data.month = input.month ?? null;
     if (input.year !== undefined) data.year = input.year ?? null;
-    if (input.status !== undefined) data.status = input.status;
     return data;
 };
 
@@ -57,7 +84,9 @@ export async function getUserPools(userId: string | undefined | null, poolId?: s
 
     const activeGuild = await resolveUserActiveGuild(userId);
     if (!activeGuild) {
-        return { status: 200, body: poolId ? { error: "Pool not found" } : [] };
+        return poolId
+            ? { status: 404, body: { error: "Pool not found" } }
+            : { status: 200, body: [] };
     }
 
     const founderSlugs = getFounderGuildSlugs();
@@ -114,19 +143,23 @@ export async function createUserPool(userId: string | undefined | null, body: an
         return { status: 403, body: { error: "Forbidden" } };
     }
 
-    if (!body?.type) {
-        return { status: 400, body: { error: "type is required" } };
+    const parsed = CreatePoolSchema.safeParse(body);
+    if (!parsed.success) {
+        return {
+            status: 400,
+            body: { error: parsed.error.issues[0]?.message || "Invalid pool payload" },
+        };
     }
 
-    const data = mapPoolInput(body);
+    const data = mapPoolInput(parsed.data);
 
     const pool = await prisma.pool.create({
         data: {
             ...(data as Prisma.PoolUncheckedCreateInput),
             guild_id: activeGuild.id,
-            entries: body.entries
+            entries: parsed.data.entries
                 ? {
-                      create: body.entries.map((e: { gameId: string; userId: string }) => ({
+                      create: parsed.data.entries.map((e) => ({
                           game_id: e.gameId,
                           user_id: e.userId,
                       })),
@@ -139,19 +172,24 @@ export async function createUserPool(userId: string | undefined | null, body: an
     return { status: 201, body: pool };
 }
 
-export async function updateUserPool(userId: string | undefined | null, body: any) {
+export async function updateUserPool(userId: string | undefined | null, body: unknown) {
     if (!userId) {
         return { status: 401, body: { error: "Unauthorized" } };
     }
 
-    const { id, action } = body || {};
-    if (!id) {
-        return { status: 400, body: { error: "ID is required" } };
+    const parsed = UpdatePoolSchema.safeParse(body);
+    if (!parsed.success) {
+        return {
+            status: 400,
+            body: { error: parsed.error.issues[0]?.message || "Invalid pool update payload" },
+        };
     }
+
+    const { id, action, ...rest } = parsed.data;
 
     const pool = await prisma.pool.findUnique({
         where: { id },
-        select: { id: true, guild_id: true },
+        select: { id: true, guild_id: true, status: true },
     });
 
     if (!pool) {
@@ -194,8 +232,15 @@ export async function updateUserPool(userId: string | undefined | null, body: an
         return { status: 200, body: result };
     }
 
-    // Generic update
-    const data = mapPoolInput(body);
+    if (pool.status === "CLOSED") {
+        return {
+            status: 400,
+            body: { error: "Não é possível modificar ou reabrir um pote já fechado." },
+        };
+    }
+
+    // Generic update (status cannot be altered here)
+    const data = mapPoolInput(rest);
     const updated = await prisma.pool.update({ where: { id }, data });
     return { status: 200, body: updated };
 }

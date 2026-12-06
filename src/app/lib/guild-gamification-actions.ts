@@ -74,7 +74,10 @@ export async function equipGuildCosmeticsAction({
     if (banner !== undefined) {
       if (banner !== null) {
         const reward = GUILD_REWARDS_CATALOG.find((r) => r.type === "BANNER" && (r.name === banner || r.assetUrl === banner));
-        if (reward && !isGuildRewardUnlocked(reward.level, activeGuild.level)) {
+        if (!reward) {
+          return { success: false, error: "Banner inválido." };
+        }
+        if (!isGuildRewardUnlocked(reward.level, activeGuild.level)) {
           return { success: false, error: `Banner bloqueado. Requer Nível ${reward.level} de guilda.` };
         }
       }
@@ -84,7 +87,10 @@ export async function equipGuildCosmeticsAction({
     if (emblem !== undefined) {
       if (emblem !== null) {
         const reward = GUILD_REWARDS_CATALOG.find((r) => r.type === "EMBLEM" && r.name === emblem);
-        if (reward && !isGuildRewardUnlocked(reward.level, activeGuild.level)) {
+        if (!reward) {
+          return { success: false, error: "Brasão inválido." };
+        }
+        if (!isGuildRewardUnlocked(reward.level, activeGuild.level)) {
           return { success: false, error: `Brasão bloqueado. Requer Nível ${reward.level} de guilda.` };
         }
       }
@@ -92,9 +98,12 @@ export async function equipGuildCosmeticsAction({
     }
 
     if (title !== undefined) {
-      if (title !== null) {
+      if (title !== null && title !== "Guilda Recruta") {
         const reward = GUILD_REWARDS_CATALOG.find((r) => r.type === "TITLE" && r.name === title);
-        if (reward && !isGuildRewardUnlocked(reward.level, activeGuild.level)) {
+        if (!reward) {
+          return { success: false, error: "Título inválido." };
+        }
+        if (!isGuildRewardUnlocked(reward.level, activeGuild.level)) {
           return { success: false, error: `Título bloqueado. Requer Nível ${reward.level} de guilda.` };
         }
       }
@@ -104,7 +113,10 @@ export async function equipGuildCosmeticsAction({
     if (mascot !== undefined) {
       if (mascot !== null) {
         const reward = GUILD_REWARDS_CATALOG.find((r) => r.type === "MASCOT" && (r.name === mascot || r.assetUrl === mascot || r.id === mascot));
-        if (reward && !isGuildRewardUnlocked(reward.level, activeGuild.level)) {
+        if (!reward) {
+          return { success: false, error: "Mascote inválido." };
+        }
+        if (!isGuildRewardUnlocked(reward.level, activeGuild.level)) {
           return { success: false, error: `Mascote bloqueado. Requer Nível ${reward.level} de guilda.` };
         }
       }
