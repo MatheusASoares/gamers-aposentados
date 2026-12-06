@@ -19,8 +19,32 @@ import { SteamStoreClient } from "./steamStoreClient";
 import { DealComparator } from "./dealComparator";
 import { dealsCache, CACHE_TTL } from "./dealsCache";
 import { CURATED_GAMES_POOL } from "./curatedGames";
+import { mapWithConcurrency } from "../../lib/concurrency";
 
 export class DealsService {
+    static readonly STEAM_CONCURRENCY = 6;
+    static readonly FEATURED_REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
+    private static lastFeaturedRefreshAt = 0;
+
+    /**
+     * Invalida o cache global de ofertas em destaque respeitando o cooldown no servidor.
+     * Retorna `true` se o cache foi invalidado, ou `false` se ainda estiver em janela de cooldown.
+     */
+    static tryInvalidateFeaturedCache(now: number = Date.now()): boolean {
+        if (this.lastFeaturedRefreshAt > 0 && now - this.lastFeaturedRefreshAt < this.FEATURED_REFRESH_COOLDOWN_MS) {
+            return false;
+        }
+        this.lastFeaturedRefreshAt = now;
+        dealsCache.deletePattern("deals:featured_list:");
+        dealsCache.deletePattern("steam:featured_specials");
+        dealsCache.deletePattern("itad:top_deals_curated_v2:");
+        dealsCache.deletePattern("deals:curated_pool_specials");
+        return true;
+    }
+
+    static resetFeaturedRefreshCooldown(): void {
+        this.lastFeaturedRefreshAt = 0;
+    }
     /**
      * Searches for games across ITAD and Steam Store.
      */
@@ -222,8 +246,10 @@ export class DealsService {
             cacheKey,
             async () => {
                 const sampleGames = CURATED_GAMES_POOL.slice(0, 50);
-                const results = await Promise.all(
-                    sampleGames.map(async (game): Promise<FeaturedDealItem | null> => {
+                const results = await mapWithConcurrency(
+                    sampleGames,
+                    DealsService.STEAM_CONCURRENCY,
+                    async (game): Promise<FeaturedDealItem | null> => {
                         try {
                             const [pUS, pBR, reviews] = await Promise.all([
                                 SteamStoreClient.getAppPrice(game.steamAppId, "US"),
@@ -259,7 +285,7 @@ export class DealsService {
                         } catch {
                             return null;
                         }
-                    }),
+                    },
                 );
 
                 return results.filter((item): item is FeaturedDealItem => item !== null);
@@ -284,17 +310,12 @@ export class DealsService {
     }> {
         const cacheKey = `deals:featured_list:${filter}:${storeFilter}:${regionFilter}:${priceCap}:${familySharingOnly}`;
 
-        if (forceRefresh) {
-            dealsCache.deletePattern("deals:featured_list:");
-            dealsCache.deletePattern("steam:featured_specials");
-            dealsCache.deletePattern("itad:top_deals_curated_v2:");
-            dealsCache.deletePattern("deals:curated_pool_specials");
-        }
+        const didInvalidate = forceRefresh ? DealsService.tryInvalidateFeaturedCache() : false;
 
         return dealsCache.getOrSet(
             cacheKey,
             async () => {
-                const currencyRate = await CurrencyService.getUsdBrlRate(forceRefresh);
+                const currencyRate = await CurrencyService.getUsdBrlRate(didInvalidate);
                 let deals: FeaturedDealItem[] = [];
 
                 // 1. Fetch based on filter
@@ -413,11 +434,13 @@ export class DealsService {
                     ];
                 }
 
-                // 5. Resolve missing Steam App IDs and cover images using Steam Store in parallel
+                // 5. Resolve missing Steam App IDs and cover images using Steam Store with bounded concurrency
                 const missingSteamDeals = deals.filter((d) => !d.steamAppId || !d.coverImage);
                 if (missingSteamDeals.length > 0) {
-                    await Promise.allSettled(
-                        missingSteamDeals.map(async (deal) => {
+                    await mapWithConcurrency(
+                        missingSteamDeals,
+                        DealsService.STEAM_CONCURRENCY,
+                        async (deal) => {
                             try {
                                 const searchHits = await SteamStoreClient.searchGames(deal.title);
                                 if (searchHits.length > 0) {
@@ -431,7 +454,7 @@ export class DealsService {
                             } catch (err) {
                                 console.error(`[DealsService] Failed to resolve Steam info for ${deal.title}:`, err);
                             }
-                        }),
+                        },
                     );
                 }
 
@@ -440,25 +463,31 @@ export class DealsService {
                     (d) => d.steamAppId && (!d.steamReviews || d.isFamilySharing === undefined),
                 );
                 if (itemsToEnrich.length > 0) {
-                    await Promise.allSettled(
-                        itemsToEnrich.map(async (deal) => {
+                    await mapWithConcurrency(
+                        itemsToEnrich,
+                        DealsService.STEAM_CONCURRENCY,
+                        async (deal) => {
                             if (deal.steamAppId) {
-                                const [rev, isFS] = await Promise.all([
-                                    !deal.steamReviews
-                                        ? SteamStoreClient.getAppReviewsSummary(deal.steamAppId)
-                                        : Promise.resolve(deal.steamReviews),
-                                    deal.isFamilySharing === undefined
-                                        ? SteamStoreClient.isFamilySharingSupported(deal.steamAppId)
-                                        : Promise.resolve(deal.isFamilySharing),
-                                ]);
-                                if (rev) {
-                                    deal.steamReviews = rev;
-                                }
-                                if (isFS !== undefined) {
-                                    deal.isFamilySharing = isFS;
+                                try {
+                                    const [rev, isFS] = await Promise.all([
+                                        !deal.steamReviews
+                                            ? SteamStoreClient.getAppReviewsSummary(deal.steamAppId)
+                                            : Promise.resolve(deal.steamReviews),
+                                        deal.isFamilySharing === undefined
+                                            ? SteamStoreClient.isFamilySharingSupported(deal.steamAppId)
+                                            : Promise.resolve(deal.isFamilySharing),
+                                    ]);
+                                    if (rev) {
+                                        deal.steamReviews = rev;
+                                    }
+                                    if (isFS !== undefined) {
+                                        deal.isFamilySharing = isFS;
+                                    }
+                                } catch (err) {
+                                    console.warn(`[DealsService] Failed to enrich Steam data for ${deal.steamAppId}:`, err);
                                 }
                             }
-                        }),
+                        },
                     );
                 }
 
@@ -505,8 +534,10 @@ export class DealsService {
 
         const currencyRate = await CurrencyService.getUsdBrlRate();
 
-        const resolvedTracked: TrackedDealItem[] = await Promise.all(
-            items.map(async (item) => {
+        const resolvedTracked: TrackedDealItem[] = await mapWithConcurrency(
+            items,
+            DealsService.STEAM_CONCURRENCY,
+            async (item) => {
                 const appId = item.steamAppId;
                 let priceUS = 0;
                 let priceBR = 0;
@@ -595,7 +626,7 @@ export class DealsService {
                     steamReviews,
                     isFamilySharing,
                 };
-            }),
+            },
         );
 
         const atlItems = resolvedTracked.filter((item) => item.isAllTimeLow);

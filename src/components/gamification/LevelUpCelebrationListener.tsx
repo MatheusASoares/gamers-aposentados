@@ -68,19 +68,24 @@ export function LevelUpCelebrationListener({
 
     window.addEventListener("ga:trigger-level-up", handleCustomTrigger);
 
-    (window as unknown as { triggerLevelUpTest?: (level?: number) => void }).triggerLevelUpTest = (
-      customLevel?: number
-    ) => {
-      const target = customLevel || (userLevel ? userLevel + 1 : 7);
-      setModalState({
-        isOpen: true,
-        newLevel: target,
-        oldLevel: Math.max(1, target - 1),
-      });
+    const winWithTestTrigger = window as unknown as {
+      triggerLevelUpTest?: (level?: number) => void;
     };
+
+    if (process.env.NODE_ENV !== "production") {
+      winWithTestTrigger.triggerLevelUpTest = (customLevel?: number) => {
+        const target = customLevel || (userLevel ? userLevel + 1 : 7);
+        setModalState({
+          isOpen: true,
+          newLevel: target,
+          oldLevel: Math.max(1, target - 1),
+        });
+      };
+    }
 
     return () => {
       window.removeEventListener("ga:trigger-level-up", handleCustomTrigger);
+      delete winWithTestTrigger.triggerLevelUpTest;
     };
   }, [userLevel]);
 

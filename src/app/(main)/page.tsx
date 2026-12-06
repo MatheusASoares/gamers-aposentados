@@ -32,6 +32,10 @@ export default async function DashboardPage() {
 
     const userId = session?.user?.id || "";
     const activeGuild = await getActiveGuild();
+    const guildMemberIds = activeGuild ? activeGuild.members.map((m) => m.userId) : [];
+    const activeMemberIdSet = new Set(
+        activeGuild ? activeGuild.members.filter((m) => m.isActive).map((m) => m.userId) : [],
+    );
 
     interface RawReview {
         id: string;
@@ -53,11 +57,13 @@ export default async function DashboardPage() {
         recentReviews,
         recentProgress,
         recentNominations,
-        completedProgresses,
-        activeUsers,
+        guildMembersWithCompleted,
         pendingProposals,
         guildStats,
         otherGuilds,
+        userActiveMainProgress,
+        userActiveSideProgress,
+        currentUserProfile,
     ] = await Promise.all([
         // Active Main Quest (Strictly Guild Isolated)
         activeGuild
@@ -136,37 +142,37 @@ export default async function DashboardPage() {
               })
             : Promise.resolve([]),
         // Recent Nominations (Strictly Guild Members)
-        activeGuild && activeGuild.members.length > 0
+        guildMemberIds.length > 0
             ? prisma.game.findMany({
                   where: {
-                      nominated_by_id: { in: activeGuild.members.map((m) => m.userId) },
+                      nominated_by_id: { in: guildMemberIds },
                   },
                   orderBy: { created_at: "desc" },
                   take: 5,
                   include: { nominator: { select: PUBLIC_USER_SELECT } },
               })
             : Promise.resolve([]),
-        // Completed progress for medals count (Strictly Guild Members)
-        activeGuild && activeGuild.members.length > 0
-            ? prisma.gameProgress.findMany({
-                  where: {
-                      status: "COMPLETED",
-                      user_id: { in: activeGuild.members.map((m) => m.userId) },
-                  },
-                  include: {
-                      game: { select: { id: true, quest_type: true } },
-                  },
-              })
-            : Promise.resolve([]),
-        // Fetch active players details (Strictly Guild Active Members)
-        activeGuild && activeGuild.members.length > 0
+        // Guild Members + Completed GameProgress (Consolidated single query for active & all-members leaderboards)
+        guildMemberIds.length > 0
             ? prisma.user.findMany({
-                  where: {
-                      id: {
-                          in: activeGuild.members.filter((m) => m.isActive).map((m) => m.userId),
+                  where: { id: { in: guildMemberIds } },
+                  select: {
+                      id: true,
+                      name: true,
+                      username: true,
+                      image: true,
+                      level: true,
+                      xp_points: true,
+                      gameProgress: {
+                          where: { status: "COMPLETED" },
+                          select: {
+                              quest_type: true,
+                              is_platinum: true,
+                              game: { select: { id: true, quest_type: true } },
+                          },
                       },
                   },
-                  select: PUBLIC_USER_SELECT,
+                  orderBy: { xp_points: "desc" },
               })
             : Promise.resolve([]),
         // Fetch pending special game proposals for active pause voting (auth + active guild required)
@@ -177,13 +183,7 @@ export default async function DashboardPage() {
         activeGuild ? getGuildStats(activeGuild.id) : Promise.resolve(null),
         // Fetch multiverse radar of other guilds
         getOtherGuildsRadar(activeGuild?.id),
-    ]);
-
-    // --- Block 2: Dependent Data Fetching (Parallel) ---
-    // Busca se o usuário logado possui uma quest ativa (status === "ACTIVE") na categoria.
-    // Se tiver, prioriza essa quest individual (ex: retomada de quest dropada).
-    // Caso contrário, faz fallback para o progresso do jogo do último sorteio da categoria.
-    const [userActiveMainProgress, userActiveSideProgress] = await Promise.all([
+        // User's active main quest (independent of pool query)
         userId
             ? prisma.gameProgress.findFirst({
                   where: {
@@ -194,7 +194,8 @@ export default async function DashboardPage() {
                   orderBy: { updated_at: "desc" },
                   include: { game: { include: { nominator: { select: PUBLIC_USER_SELECT } } } },
               })
-            : null,
+            : Promise.resolve(null),
+        // User's active side quest (independent of pool query)
         userId
             ? prisma.gameProgress.findFirst({
                   where: {
@@ -205,9 +206,32 @@ export default async function DashboardPage() {
                   orderBy: { updated_at: "desc" },
                   include: { game: { include: { nominator: { select: PUBLIC_USER_SELECT } } } },
               })
-            : null,
+            : Promise.resolve(null),
+        // Logged-in user profile widget data
+        userId
+            ? prisma.user.findUnique({
+                  where: { id: userId },
+                  select: {
+                      id: true,
+                      name: true,
+                      image: true,
+                      level: true,
+                      xp_points: true,
+                      equipped_title: true,
+                      equipped_frame: true,
+                      equipped_banner: true,
+                      gameProgress: {
+                          where: { status: "COMPLETED" },
+                          orderBy: { updated_at: "desc" },
+                          include: { game: true },
+                      },
+                  },
+              })
+            : Promise.resolve(null),
     ]);
 
+    // --- Block 2: Dependent Fallback Fetching (Parallel) ---
+    // Fallback para o progresso do jogo do último sorteio apenas se não houver quest ACTIVE individual.
     const [fallbackMainProgress, fallbackSideProgress] = await Promise.all([
         !userActiveMainProgress && latestMainPool?.winner_game_id && userId
             ? prisma.gameProgress.findUnique({
@@ -332,49 +356,25 @@ export default async function DashboardPage() {
         .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
         .slice(0, 4);
 
-    // Build players stats for FilaDoInss leaderboard
-    const playersStats: PlayerStats[] = activeUsers.map((user) => {
-        const name = user.name || user.username || "Jogador";
-        const image = user.image || null;
+    // Build players stats (active members) and full guild leaderboard from the single consolidated query
+    const playersStats: PlayerStats[] = guildMembersWithCompleted
+        .filter((user) => activeMemberIdSet.has(user.id))
+        .map((user) => {
+            const goldMedals = user.gameProgress.filter(
+                (p) => resolveProgressQuestType(p) === "MAIN_QUEST",
+            ).length;
+            const silverMedals = user.gameProgress.filter(
+                (p) => resolveProgressQuestType(p) === "SIDE_QUEST",
+            ).length;
 
-        const userCompleted = completedProgresses.filter((p) => p.user_id === user.id);
-        const goldMedals = userCompleted.filter(
-            (p) => resolveProgressQuestType(p) === "MAIN_QUEST",
-        ).length;
-        const silverMedals = userCompleted.filter(
-            (p) => resolveProgressQuestType(p) === "SIDE_QUEST",
-        ).length;
-
-        return {
-            id: user.id,
-            name,
-            image,
-            goldMedals,
-            silverMedals,
-        };
-    });
-
-    // Fetch logged in user profile with gamification stats and last completed game
-    const currentUserProfile = userId
-        ? await prisma.user.findUnique({
-              where: { id: userId },
-              select: {
-                  id: true,
-                  name: true,
-                  image: true,
-                  level: true,
-                  xp_points: true,
-                  equipped_title: true,
-                  equipped_frame: true,
-                  equipped_banner: true,
-                  gameProgress: {
-                      where: { status: "COMPLETED" },
-                      orderBy: { updated_at: "desc" },
-                      include: { game: true },
-                  },
-              },
-          })
-        : null;
+            return {
+                id: user.id,
+                name: user.name || user.username || "Jogador",
+                image: user.image || null,
+                goldMedals,
+                silverMedals,
+            };
+        });
 
     const lastCompleted = currentUserProfile?.gameProgress[0]?.game;
 
@@ -398,22 +398,7 @@ export default async function DashboardPage() {
           }
         : null;
 
-    // Compute members for Guild Leaderboard tab (Strictly Guild Members)
-    const allDbUsers =
-        activeGuild && activeGuild.members.length > 0
-            ? await prisma.user.findMany({
-                  where: { id: { in: activeGuild.members.map((m) => m.userId) } },
-                  include: {
-                      gameProgress: {
-                          where: { status: "COMPLETED" },
-                          include: { game: true },
-                      },
-                  },
-                  orderBy: { xp_points: "desc" },
-              })
-            : [];
-
-    const allMembersStats = allDbUsers.map((u) => {
+    const allMembersStats = guildMembersWithCompleted.map((u) => {
         const gold = u.gameProgress.filter(
             (p) => resolveProgressQuestType(p) === "MAIN_QUEST",
         ).length;

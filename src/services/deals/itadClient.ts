@@ -2,6 +2,9 @@
 
 import { SearchGameItem, StorePrice, StoreId, FeaturedDealItem, DealFilterType, SteamCommunityReview } from "@/types/deals";
 import { dealsCache, CACHE_TTL } from "./dealsCache";
+import { mapWithConcurrency } from "../../lib/concurrency";
+
+const ITAD_CONCURRENCY = 8;
 
 const ITAD_API_BASE = "https://api.isthereanydeal.com";
 
@@ -387,16 +390,18 @@ export class ItadClient {
                         batchUsPrices = await ItadClient.getBatchPrices(missingUsIds, "US");
                     }
 
-                    // Resolve game info (Steam AppId & Reviews) in parallel for candidate items
+                    // Resolve game info (Steam AppId & Reviews) with bounded concurrency for candidate items
                     const gameInfoMap = new Map<string, { appid?: number; steamReviews?: SteamCommunityReview }>();
-                    await Promise.allSettled(
-                        validBRItems.map(async (item) => {
+                    await mapWithConcurrency(validBRItems, ITAD_CONCURRENCY, async (item) => {
+                        try {
                             const info = await ItadClient.getGameInfo(item.id);
                             if (info) {
                                 gameInfoMap.set(item.id, info);
                             }
-                        }),
-                    );
+                        } catch {
+                            // Ignore per-item errors cleanly
+                        }
+                    });
 
                     const featured: FeaturedDealItem[] = [];
 

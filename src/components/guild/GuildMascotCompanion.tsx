@@ -55,11 +55,13 @@ export function GuildMascotCompanion({
 }: GuildMascotCompanionProps) {
   const [speechBubble, setSpeechBubble] = useState<string | null>(null);
   const [phraseIndex, setPhraseIndex] = useState(0);
-  const [mouseOffset, setMouseOffset] = useState({ x: 0, y: 0 });
   const [imageErrorMascotId, setImageErrorMascotId] = useState<string | null>(null);
   const [videoErrorMascotId, setVideoErrorMascotId] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const parallaxRef = useRef<HTMLDivElement>(null);
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number | null>(null);
 
   const hasImageError = Boolean(mascot?.id && imageErrorMascotId === mascot.id);
   const hasVideoError = Boolean(mascot?.id && videoErrorMascotId === mascot.id);
@@ -90,7 +92,13 @@ export function GuildMascotCompanion({
     try {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
-      const ctx = new AudioCtx();
+      if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
+        audioCtxRef.current = new AudioCtx();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === "suspended") {
+        void ctx.resume();
+      }
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
 
@@ -152,27 +160,54 @@ export function GuildMascotCompanion({
     }
   };
 
-  // Parallax Mouse 3D Tilt
+  // Cleanup speech bubble timer and Web Audio context on unmount
+  useEffect(() => {
+    return () => {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current);
+        timeoutRef.current = null;
+      }
+      if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
+        audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
+    };
+  }, []);
+
+  // Parallax Mouse 3D Tilt (direct DOM update via requestAnimationFrame, zero React re-renders)
   useEffect(() => {
     if (!interactive) return;
 
     const handleMouseMove = (e: MouseEvent) => {
-      if (!containerRef.current) return;
+      if (!containerRef.current || !parallaxRef.current) return;
       const rect = containerRef.current.getBoundingClientRect();
       const centerX = rect.left + rect.width / 2;
       const centerY = rect.top + rect.height / 2;
-      
+
       const deltaX = (e.clientX - centerX) / (window.innerWidth / 2);
       const deltaY = (e.clientY - centerY) / (window.innerHeight / 2);
+      const clampedX = Math.max(-1, Math.min(1, deltaX));
+      const clampedY = Math.max(-1, Math.min(1, deltaY));
 
-      setMouseOffset({
-        x: Math.max(-1, Math.min(1, deltaX)),
-        y: Math.max(-1, Math.min(1, deltaY)),
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+      }
+
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        if (!parallaxRef.current) return;
+        parallaxRef.current.style.transform = `perspective(600px) rotateY(${clampedX * 16}deg) rotateX(${clampedY * -10}deg)`;
       });
     };
 
     window.addEventListener("mousemove", handleMouseMove, { passive: true });
-    return () => window.removeEventListener("mousemove", handleMouseMove);
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
   }, [interactive]);
 
   const handlePoke = (e: React.MouseEvent) => {
@@ -259,8 +294,9 @@ export function GuildMascotCompanion({
 
       {/* 2. Outer Parallax Wrapper (Mouse 3D Tilt) */}
       <div
+        ref={parallaxRef}
         style={{
-          transform: `perspective(600px) rotateY(${mouseOffset.x * 16}deg) rotateX(${mouseOffset.y * -10}deg)`,
+          transform: "perspective(600px) rotateY(0deg) rotateX(0deg)",
           transformStyle: "preserve-3d",
         }}
         className="transition-transform duration-150 ease-out flex flex-col items-center"

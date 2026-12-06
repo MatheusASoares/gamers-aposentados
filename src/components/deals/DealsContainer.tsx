@@ -227,14 +227,15 @@ export function DealsContainer() {
         };
     }, []);
 
-    // Cooldown countdown timer
+    // Cooldown countdown timer (single interval per active cooldown cycle)
+    const isCooldownActive = cooldown > 0;
     useEffect(() => {
-        if (cooldown <= 0) return;
+        if (!isCooldownActive) return;
         const timer = setInterval(() => {
             setCooldown((prev) => Math.max(0, prev - 1));
         }, 1000);
         return () => clearInterval(timer);
-    }, [cooldown]);
+    }, [isCooldownActive]);
 
     // Fetch featured deals with filter, store, region, priceCap & familySharing support
     const loadFeaturedDeals = useCallback(
@@ -325,42 +326,53 @@ export function DealsContainer() {
         }
 
         const dealId = String(game.steamAppId || game.id);
-        const exists = trackedDeals.some(
-            (p) =>
-                p.id === game.id ||
-                p.id === dealId ||
-                (game.steamAppId && p.steamAppId === game.steamAppId),
-        );
+        const matchesGame = (p: TrackedDealItem) =>
+            p.id === game.id ||
+            p.id === dealId ||
+            Boolean(game.steamAppId && p.steamAppId === game.steamAppId);
 
-        let updated: TrackedDealItem[];
-        if (exists) {
-            // Remove / Unfavorite
-            updated = trackedDeals.filter(
-                (p) =>
-                    p.id !== game.id &&
-                    p.id !== dealId &&
-                    (!game.steamAppId || p.steamAppId !== game.steamAppId),
-            );
-        } else {
-            // Add / Favorite
-            const newItem: TrackedDealItem = {
-                id: dealId,
-                title: game.title,
-                slug: game.slug || game.title.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
-                steamAppId: game.steamAppId || null,
-                coverImage: game.coverImage || null,
-                addedAt: new Date().toISOString(),
-            };
-            updated = [newItem, ...trackedDeals];
-        }
+        const existingItem = trackedDeals.find(matchesGame) ?? null;
+        const exists = existingItem !== null;
+        const newItem: TrackedDealItem | null = exists
+            ? null
+            : {
+                  id: dealId,
+                  title: game.title,
+                  slug: game.slug || game.title.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+                  steamAppId: game.steamAppId || null,
+                  coverImage: game.coverImage || null,
+                  addedAt: new Date().toISOString(),
+              };
 
-        // Optimistic UI state update
-        setTrackedDeals(updated);
-        try {
-            localStorage.setItem(LOCAL_STORAGE_TRACKED_KEY, JSON.stringify(updated));
-        } catch (err) {
-            console.error("Failed to save tracked deals to localStorage:", err);
-        }
+        let nextSnapshot: TrackedDealItem[] = [];
+        setTrackedDeals((prev) => {
+            const next = exists
+                ? prev.filter((p) => !matchesGame(p))
+                : prev.some(matchesGame)
+                  ? prev
+                  : [newItem!, ...prev];
+            nextSnapshot = next;
+            try {
+                localStorage.setItem(LOCAL_STORAGE_TRACKED_KEY, JSON.stringify(next));
+            } catch (err) {
+                console.error("Failed to save tracked deals to localStorage:", err);
+            }
+            return next;
+        });
+
+        const rollbackTrackedDeal = () => {
+            setTrackedDeals((prev) => {
+                const reverted = exists
+                    ? existingItem && !prev.some(matchesGame)
+                        ? [existingItem, ...prev]
+                        : prev
+                    : prev.filter((p) => !matchesGame(p));
+                try {
+                    localStorage.setItem(LOCAL_STORAGE_TRACKED_KEY, JSON.stringify(reverted));
+                } catch {}
+                return reverted;
+            });
+        };
 
         // Sync with PostgreSQL
         try {
@@ -380,14 +392,10 @@ export function DealsContainer() {
                 const data = await res.json();
                 // If it was added, refresh prices for the updated list
                 if (data.isTracked && !exists) {
-                    syncTrackedDeals(updated);
+                    syncTrackedDeals(nextSnapshot);
                 }
             } else {
-                // Rollback optimistic state
-                setTrackedDeals(trackedDeals);
-                try {
-                    localStorage.setItem(LOCAL_STORAGE_TRACKED_KEY, JSON.stringify(trackedDeals));
-                } catch {}
+                rollbackTrackedDeal();
                 if (res.status === 401) {
                     setIsLoginModalOpen(true);
                 } else {
@@ -396,10 +404,7 @@ export function DealsContainer() {
             }
         } catch (err) {
             console.error("Failed to sync favorite with database:", err);
-            setTrackedDeals(trackedDeals);
-            try {
-                localStorage.setItem(LOCAL_STORAGE_TRACKED_KEY, JSON.stringify(trackedDeals));
-            } catch {}
+            rollbackTrackedDeal();
             setErrorMessage("Erro de rede ao salvar favorito.");
         }
     };

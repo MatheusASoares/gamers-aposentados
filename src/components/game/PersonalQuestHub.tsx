@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -68,6 +68,19 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
     const [soloCandidates, setSoloCandidates] = useState<GameSearchResult[]>([]);
     const [isRolling, setIsRolling] = useState(false);
     const [winner, setWinner] = useState<GameSearchResult | null>(null);
+    const rollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const isMountedRef = useRef(true);
+
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+            if (rollIntervalRef.current) {
+                clearInterval(rollIntervalRef.current);
+                rollIntervalRef.current = null;
+            }
+        };
+    }, []);
 
     // Modal de Drop / Abandono
     const [isDropModalOpen, setIsDropModalOpen] = useState(false);
@@ -159,21 +172,39 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
         setFeedback(null);
         setWinner(null);
 
+        if (rollIntervalRef.current) {
+            clearInterval(rollIntervalRef.current);
+            rollIntervalRef.current = null;
+        }
+
         // Animação de roleta
         let counter = 0;
         const totalSpins = 20;
-        const interval = setInterval(() => {
+        rollIntervalRef.current = setInterval(() => {
+            if (!isMountedRef.current) {
+                if (rollIntervalRef.current) {
+                    clearInterval(rollIntervalRef.current);
+                    rollIntervalRef.current = null;
+                }
+                return;
+            }
+
             const randomPick = soloCandidates[Math.floor(Math.random() * soloCandidates.length)];
             setWinner(randomPick);
             counter++;
 
             if (counter >= totalSpins) {
-                clearInterval(interval);
-                finalizeRoll();
+                if (rollIntervalRef.current) {
+                    clearInterval(rollIntervalRef.current);
+                    rollIntervalRef.current = null;
+                }
+                void finalizeRoll();
             }
         }, 120);
 
         const finalizeRoll = async () => {
+            if (!isMountedRef.current) return;
+
             const candidatesPayload = soloCandidates.map((c) => ({
                 title: c.nome,
                 igdb_id: c.id ? String(c.id) : undefined,
@@ -186,6 +217,7 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                     candidatesPayload,
                     questType === "MAIN" ? "MAIN_QUEST" : "SIDE_QUEST"
                 );
+                if (!isMountedRef.current) return;
 
                 if (res.success && "game" in res && res.game) {
                     const winGame = res.game;
@@ -200,15 +232,20 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                     });
                     setSoloCandidates([]);
                     await reloadActiveQuests();
+                    if (!isMountedRef.current) return;
                     router.refresh();
                 } else {
                     const errMsg = "error" in res && typeof res.error === "string" ? res.error : "Falha no sorteio.";
                     setFeedback({ success: false, message: errMsg });
                 }
             } catch {
-                setFeedback({ success: false, message: "Erro inesperado ao sortear." });
+                if (isMountedRef.current) {
+                    setFeedback({ success: false, message: "Erro inesperado ao sortear." });
+                }
             } finally {
-                setIsRolling(false);
+                if (isMountedRef.current) {
+                    setIsRolling(false);
+                }
             }
         };
     };

@@ -3,6 +3,9 @@
 import { SearchGameItem, StorePrice, FeaturedDealItem, SteamCommunityReview } from "@/types/deals";
 import { dealsCache, CACHE_TTL } from "./dealsCache";
 import { EDITION_EXCLUDE_REGEX, SHOVELWARE_EXCLUDE_REGEX } from "./itadClient";
+import { mapWithConcurrency } from "../../lib/concurrency";
+
+const STEAM_CONCURRENCY = 6;
 
 export interface SteamAppDetailsPrice {
     currency: string;
@@ -389,8 +392,10 @@ export class SteamStoreClient {
                     // 4. Resolve missing prices, reviews, and family sharing for top candidates
                     const candidatesToResolve = combinedCandidates.slice(0, 80);
 
-                    const resolvedItems: (FeaturedDealItem | null)[] = await Promise.all(
-                        candidatesToResolve.map(async (candidate): Promise<FeaturedDealItem | null> => {
+                    const resolvedItems: (FeaturedDealItem | null)[] = await mapWithConcurrency(
+                        candidatesToResolve,
+                        STEAM_CONCURRENCY,
+                        async (candidate): Promise<FeaturedDealItem | null> => {
                             let pUS = candidate.priceUS;
                             let pBR = candidate.priceBR;
 
@@ -442,7 +447,7 @@ export class SteamStoreClient {
                                 dealUrlUS: `https://store.steampowered.com/app/${candidate.id}`,
                                 dealUrlBR: `https://store.steampowered.com/app/${candidate.id}`,
                             };
-                        }),
+                        },
                     );
 
                     return resolvedItems.filter(

@@ -107,6 +107,11 @@ export const aiHltbRateLimiter = new InMemoryRateLimiter();
 export const uploadRateLimiter = new InMemoryRateLimiter();
 
 /**
+ * Instância singleton dedicada para refresh forçado de ofertas em destaque
+ */
+export const dealsRefreshRateLimiter = new InMemoryRateLimiter();
+
+/**
  * Extrai o IP do cliente a partir dos cabeçalhos do Next.js de forma resiliente contra spoofing.
  */
 export async function getClientIp(): Promise<string> {

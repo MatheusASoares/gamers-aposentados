@@ -5,11 +5,56 @@ interface CacheEntry<T> {
     expiresAt: number;
 }
 
-class InMemoryCache {
+export interface InMemoryCacheOptions {
+    maxEntries?: number;
+    pruneIntervalMs?: number;
+}
+
+const DEFAULT_MAX_ENTRIES = 500;
+const DEFAULT_PRUNE_INTERVAL_MS = 5 * 60 * 1000;
+
+export class InMemoryCache {
     private cache: Map<string, CacheEntry<unknown>> = new Map();
+    private readonly maxEntries: number;
+    private readonly pruneIntervalMs: number;
+    private lastPruneAt: number = Date.now();
+
+    constructor(options: InMemoryCacheOptions = {}) {
+        const rawMaxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
+        const rawPruneIntervalMs = options.pruneIntervalMs ?? DEFAULT_PRUNE_INTERVAL_MS;
+
+        this.maxEntries = Number.isFinite(rawMaxEntries)
+            ? Math.max(1, Math.floor(rawMaxEntries))
+            : DEFAULT_MAX_ENTRIES;
+        this.pruneIntervalMs = Number.isFinite(rawPruneIntervalMs)
+            ? Math.max(0, Math.floor(rawPruneIntervalMs))
+            : DEFAULT_PRUNE_INTERVAL_MS;
+    }
 
     /**
-     * Get a value from the cache if not expired.
+     * Current number of entries stored in the cache.
+     */
+    get size(): number {
+        return this.cache.size;
+    }
+
+    /**
+     * Remove all expired entries from the cache and return how many were removed.
+     */
+    prune(now: number = Date.now()): number {
+        let removed = 0;
+        for (const [key, entry] of this.cache.entries()) {
+            if (now > entry.expiresAt) {
+                this.cache.delete(key);
+                removed++;
+            }
+        }
+        this.lastPruneAt = now;
+        return removed;
+    }
+
+    /**
+     * Get a value from the cache if not expired, refreshing its LRU recency.
      */
     get<T>(key: string): T | null {
         const entry = this.cache.get(key);
@@ -20,14 +65,39 @@ class InMemoryCache {
             return null;
         }
 
+        // Refresh recency in Map insertion order (O(1) LRU)
+        this.cache.delete(key);
+        this.cache.set(key, entry);
+
         return entry.data as T;
     }
 
     /**
-     * Set a value in the cache with a Time-To-Live in seconds.
+     * Set a value in the cache with a Time-To-Live in seconds, enforcing maxEntries via LRU eviction.
      */
     set<T>(key: string, data: T, ttlSeconds: number): void {
-        const expiresAt = Date.now() + ttlSeconds * 1000;
+        if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) {
+            this.cache.delete(key);
+            return;
+        }
+
+        const now = Date.now();
+
+        if (now - this.lastPruneAt >= this.pruneIntervalMs || this.cache.size >= this.maxEntries) {
+            this.prune(now);
+        }
+
+        if (this.cache.has(key)) {
+            this.cache.delete(key);
+        }
+
+        while (this.cache.size >= this.maxEntries) {
+            const oldestKey = this.cache.keys().next().value;
+            if (oldestKey === undefined) break;
+            this.cache.delete(oldestKey);
+        }
+
+        const expiresAt = now + ttlSeconds * 1000;
         this.cache.set(key, { data, expiresAt });
     }
 
@@ -39,12 +109,14 @@ class InMemoryCache {
     }
 
     /**
-     * Delete all entries matching a prefix or regex pattern.
+     * Delete all entries matching a prefix string or regex pattern.
      */
     deletePattern(pattern: string | RegExp): void {
-        const regex = typeof pattern === "string" ? new RegExp(`^${pattern}`) : pattern;
         for (const key of this.cache.keys()) {
-            if (regex.test(key)) {
+            const matches = typeof pattern === "string"
+                ? key.startsWith(pattern)
+                : pattern.test(key);
+            if (matches) {
                 this.cache.delete(key);
             }
         }

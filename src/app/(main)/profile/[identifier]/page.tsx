@@ -30,7 +30,7 @@ export default async function ProfilePage({ params }: ProfilePageProps) {
 
     const currentUserId = session.user.id;
 
-    // Fetch user with favorite games
+    // Fetch user with favorite games and completed game progress in a single query
     const user = await prisma.user.findFirst({
         where: {
             OR: [{ id: identifier }, { username: identifier }],
@@ -38,6 +38,11 @@ export default async function ProfilePage({ params }: ProfilePageProps) {
         include: {
             favoriteGames: true,
             favoriteGamesYear: true,
+            gameProgress: {
+                where: { status: "COMPLETED" },
+                include: { game: true },
+                orderBy: { updated_at: "desc" },
+            },
         },
     });
 
@@ -47,20 +52,13 @@ export default async function ProfilePage({ params }: ProfilePageProps) {
 
     const isOwner = currentUserId === user.id;
 
-    // Fetch equipped_frame, equipped_banner and equipped_theme via raw SQL to bypass stale Prisma Client JS definitions
-    const dbUserExtra = await prisma.$queryRaw<{ equipped_frame: string | null; equipped_banner: string | null; equipped_theme: string | null }[]>`SELECT equipped_frame, equipped_banner, equipped_theme FROM users WHERE id = ${user.id}`;
-    const equippedFrame = dbUserExtra?.[0]?.equipped_frame || null;
-    const equippedBanner = dbUserExtra?.[0]?.equipped_banner || null;
-    const equippedTheme = dbUserExtra?.[0]?.equipped_theme || "cyberpunk";
+    const equippedFrame = user.equipped_frame || null;
+    const equippedBanner = user.equipped_banner || null;
+    const equippedTheme = user.equipped_theme || "cyberpunk";
 
     const bannerItem = equippedBanner ? REWARDS_CATALOG.find((r) => r.type === "BANNER" && r.id === equippedBanner) : null;
 
-    // Fetch completed progress entries with game details
-    const completedProgresses = await prisma.gameProgress.findMany({
-        where: { user_id: user.id, status: "COMPLETED" },
-        include: { game: true },
-        orderBy: { updated_at: "desc" },
-    });
+    const completedProgresses = user.gameProgress;
 
     const completedGamesCount = completedProgresses.length;
     const platinumCount = completedProgresses.filter((p) => p.is_platinum).length;

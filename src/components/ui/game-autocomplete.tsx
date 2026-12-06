@@ -32,32 +32,45 @@ export function GameAutocomplete({
     const [isOpen, setIsOpen] = useState(false);
     const wrapperRef = useRef<HTMLDivElement>(null);
 
-    // Debounce search
+    // Debounce search with AbortController to avoid race conditions and post-unmount updates
     useEffect(() => {
+        const controller = new AbortController();
         const timeoutId = setTimeout(async () => {
             if (query.trim().length > 2) {
+                if (controller.signal.aborted) return;
                 setIsLoading(true);
                 try {
                     const response = await fetch("/api/igdb", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ query: query.trim() }),
+                        signal: controller.signal,
                     });
+                    if (controller.signal.aborted) return;
                     if (!response.ok) {
                         setResults([]);
                         setIsOpen(false);
                         return;
                     }
                     const data = await response.json();
+                    if (controller.signal.aborted) return;
                     const list = Array.isArray(data) ? data : [];
                     setResults(list);
                     setIsOpen(list.length > 0);
                 } catch (error) {
+                    if (
+                        controller.signal.aborted ||
+                        (error instanceof DOMException && error.name === "AbortError")
+                    ) {
+                        return;
+                    }
                     console.error("IGDB Route fetch error:", error);
                     setResults([]);
                     setIsOpen(false);
                 } finally {
-                    setIsLoading(false);
+                    if (!controller.signal.aborted) {
+                        setIsLoading(false);
+                    }
                 }
             } else {
                 setResults([]);
@@ -65,7 +78,10 @@ export function GameAutocomplete({
             }
         }, 400);
 
-        return () => clearTimeout(timeoutId);
+        return () => {
+            clearTimeout(timeoutId);
+            controller.abort();
+        };
     }, [query]);
 
     const handleSelect = (game: GameSearchResult) => {

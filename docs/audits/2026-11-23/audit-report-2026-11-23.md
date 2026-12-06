@@ -251,25 +251,43 @@ Todos os itens pendentes de `docs/audits/2026-11-06/audit-report-2026.md` foram 
 
 ## ⚡ 3. Problemas de Performance & Memory Leaks
 
-### 3.1 Memory Leak no Cache em Memória Sem Limite de Entradas
-* **Arquivo:** [`src/services/deals/dealsCache.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/dealsCache.ts#L8-L79)
+### 3.1 [RESOLVIDO] Memory Leak no Cache em Memória Sem Limite de Entradas
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-3-1-deals-cache-lru.spec.ts`)
+* **Solução Aplicada:**
+  - Adicionado limite configurável de entradas em `InMemoryCache` (`maxEntries = 500`, `pruneIntervalMs = 5 min`) em [`src/services/deals/dealsCache.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/dealsCache.ts), mantendo `dealsCache` e `CACHE_TTL` compatíveis.
+  - Implementado **eviction LRU O(1)** usando a ordem de inserção do `Map` (atualização de recência no `get` e remoção da entrada mais antiga ao atingir `maxEntries` no `set`), além de descarte de TTL `<= 0` e método `prune()` oportunístico sem `setInterval`.
+  - Substituído `new RegExp(\`^\${pattern}\`)` por `key.startsWith(pattern)` em `deletePattern(string)`, evitando erros com metacaracteres de regex em chaves dinâmicas.
+* **Arquivo:** [`src/services/deals/dealsCache.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/dealsCache.ts#L1-L115)
 * **Severidade:** 🟠 **Alta**
-* **Descrição:** `InMemoryCache` usa um `Map` sem `maxEntries`, sem eviction (LRU/FIFO) e sem `prune()` periódico. Entradas expiradas nunca são removidas até serem consultadas novamente. Requisições com queries únicas em `/api/deals/search?q=<aleatório>` crescem a heap indefinidamente até OOM.
+* **Descrição (Original):** `InMemoryCache` usa um `Map` sem `maxEntries`, sem eviction (LRU/FIFO) e sem `prune()` periódico. Entradas expiradas nunca são removidas até serem consultadas novamente. Requisições com queries únicas em `/api/deals/search?q=<aleatório>` crescem a heap indefinidamente até OOM.
 
 ---
 
-### 3.2 Fan-Out Descontrolado contra Steam/ITAD & Cache-Busting DoS
-* **Arquivos:** [`src/services/deals/dealsService.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/dealsService.ts#L224-L292), [`src/services/deals/steamStoreClient.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/steamStoreClient.ts#L390-L400), [`src/services/deals/itadClient.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/itadClient.ts#L392-L399)
+### 3.2 [RESOLVIDO] Fan-Out Descontrolado contra Steam/ITAD & Cache-Busting DoS
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-3-2-deals-fanout-and-refresh-guard.spec.ts`)
+* **Solução Aplicada:**
+  - Criado o utilitário [`mapWithConcurrency`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/concurrency.ts) para limitar chamadas simultâneas sem perder ordenação nem usar dependências externas.
+  - Limitado o fan-out com `mapWithConcurrency` em [`dealsService.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/dealsService.ts) (`STEAM_CONCURRENCY = 6` em `getCuratedPoolDeals()`, enriquecimentos de `getFeaturedDeals()` e `resolveTrackedDeals()`), [`steamStoreClient.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/steamStoreClient.ts) (`STEAM_CONCURRENCY = 6` em `getFeaturedSpecials()`) e [`itadClient.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/itadClient.ts) (`ITAD_CONCURRENCY = 8` em `getTopDeals()`).
+  - Adicionada proteção em duas camadas para `GET /api/deals/featured?refresh=true`: rate limit por IP (`1 req / 60s` retornando HTTP `429` + `Retry-After`) via `dealsRefreshRateLimiter` em [`featured/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/deals/featured/route.ts) e [`rate-limiter.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/rate-limiter.ts), somado ao cooldown global no servidor (`FEATURED_REFRESH_COOLDOWN_MS = 5 min`) em `DealsService.tryInvalidateFeaturedCache()`.
+* **Arquivos:** [`src/services/deals/dealsService.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/dealsService.ts), [`src/services/deals/steamStoreClient.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/steamStoreClient.ts), [`src/services/deals/itadClient.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/itadClient.ts), [`src/app/api/deals/featured/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/deals/featured/route.ts), [`src/lib/concurrency.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/concurrency.ts)
 * **Severidade:** 🟠 **Alta**
-* **Descrição:**
+* **Descrição (Original):**
   - `getCuratedPoolDeals()` dispara `50 × 3 = 150` `fetch()` simultâneos à Steam Store em um único `Promise.all`; `SteamStoreClient.getFeaturedSpecials()` dispara até 80 candidatos em paralelo (~240–320 requests); `ItadClient.getTopDeals()` dispara até 150 `getGameInfo()` em paralelo. Sem semáforo de concorrência (ex.: 5–8 simultâneos), a Steam bloqueia o IP com HTTP `429`.
   - `GET /api/deals/featured?refresh=true` limpa todo o cache global (`dealsCache.deletePattern(...)`) sem cooldown ou rate limit no servidor, permitindo que um único cliente force centenas de requisições externas por segundo.
 
 ---
 
-### 3.3 Memory Leaks e Render Thrashing em Componentes React
+### 3.3 [RESOLVIDO] Memory Leaks e Render Thrashing em Componentes React
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-3-3-react-leaks-and-thrashing.spec.ts`)
+* **Solução Aplicada:**
+  - [`GuildMascotCompanion.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/guild/GuildMascotCompanion.tsx): reutilização de `AudioContext` único via `audioCtxRef` com `.close()` no unmount, substituição de `setMouseOffset` por `requestAnimationFrame` + `parallaxRef.current.style.transform` direto no DOM (0 re-renders no `mousemove`) e cleanup de `timeoutRef`.
+  - [`PersonalQuestHub.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/game/PersonalQuestHub.tsx): intervalo da roleta movido para `rollIntervalRef` com cleanup no unmount e guarda `isMountedRef` nas atualizações assíncronas de `handleRollSolo`.
+  - [`LevelUpCelebrationListener.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/gamification/LevelUpCelebrationListener.tsx): `window.triggerLevelUpTest` restrito a `NODE_ENV !== "production"` com `delete` no cleanup.
+  - [`game-autocomplete.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/ui/game-autocomplete.tsx): adicionado `AbortController` no `fetch("/api/igdb")` cancelando buscas pendentes ao digitar ou desmontar.
+  - [`DealsContainer.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/deals/DealsContainer.tsx): timer de `cooldown` estabilizado com dependência booleana `isCooldownActive` e rollback otimista em `handleToggleTrack` via updater funcional preservando alterações concorrentes.
+  - [`RandomizerClient.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/game/RandomizerClient.tsx): removida chamada duplicada de `getPendingSpecialGameProposals` no mount, repassado `activeGuild?.id` em todas as chamadas de propostas especiais e adicionado cleanup de `testRollTimeoutRef`.
 * **Severidade:** 🟠 **Alta**
-* **Ocorrências:**
+* **Ocorrências (Original):**
   1. **[`src/components/guild/GuildMascotCompanion.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/guild/GuildMascotCompanion.tsx#L89-L193):**
      - **Leak de `AudioContext` (L93):** Cria `new AudioContext()` a cada clique e **nunca chama `ctx.close()`** (Chrome/Safari limitam a ~6 contextos ativos, quebrando o áudio após 6 interações).
      - **Render Storm no `mousemove` (L156–176):** `window.addEventListener("mousemove")` chama `setMouseOffset(...)` a cada pixel movido, causando 60–120+ re-renders React por segundo no componente (incluindo `<video>`). Deve usar `requestAnimationFrame` + atualização direta via `ref.current.style.transform`.
@@ -282,7 +300,13 @@ Todos os itens pendentes de `docs/audits/2026-11-06/audit-report-2026.md` foram 
 
 ---
 
-### 3.4 Queries Redundantes e Waterfalls no Banco
+### 3.4 [RESOLVIDO] Queries Redundantes e Waterfalls no Banco
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-3-4-db-queries-and-waterfalls.spec.ts`)
+* **Solução Aplicada:**
+  - [`src/app/(main)/page.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/%28main%29/page.tsx): consolidadas `completedProgresses`, `activeUsers` e `allDbUsers` em uma única query `guildMembersWithCompleted`, e movidas `userActiveMainProgress`, `userActiveSideProgress` e `currentUserProfile` para o `Promise.all` inicial (mantendo em segundo passo apenas o fallback dependente de `latestMainPool`/`latestSidePool`).
+  - [`src/app/(main)/profile/[identifier]/page.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/%28main%29/profile/%5Bidentifier%5D/page.tsx): removido o `$queryRaw` redundante de `equipped_frame`/`equipped_banner`/`equipped_theme` (lidos diretamente de `user`) e incluído `gameProgress` concluído na query inicial (de 3 queries seriais para 1).
+  - [`src/services/deals/dealsOracleService.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/dealsOracleService.ts): substituídas todas as 11 chamadas manuais `$queryRaw`/`$executeRaw` por queries tipadas do Prisma Client (`userDismissedDeal`, `userOwnedDeal`, `userOracleRecommendation`) e paralelizadas as leituras em `getUserTasteProfile()`.
+* **Detalhes (Original):**
 * **[`src/app/(main)/page.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/(main)/page.tsx#L140-L399):** Busca membros e `gameProgress` concluídos da guilda múltiplas vezes (em `activeGuild`, `completedProgresses`, `activeUsers` e novamente em `allDbUsers` fora do `Promise.all` inicial, criando um waterfall serial).
 * **[`src/app/(main)/profile/[identifier]/page.tsx:50`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/(main)/profile/[identifier]/page.tsx#L50):** Executa um `$queryRaw` redundante para buscar `equipped_frame`, `equipped_banner` e `equipped_theme`, colunas que já estão no `schema.prisma` e já foram carregadas em `user` na linha 33.
 * **[`src/services/deals/dealsOracleService.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/deals/dealsOracleService.ts#L136-L160):** Usa `$queryRaw` / `$executeRaw` manuais para `user_dismissed_deals`, `user_owned_deals` e `user_oracle_recommendations` (todos já modelados no Prisma Client).

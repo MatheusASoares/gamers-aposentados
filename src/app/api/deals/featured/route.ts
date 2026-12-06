@@ -3,6 +3,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { DealsService } from "@/services/deals/dealsService";
 import { DealFilterType, PriceCapFilterType } from "@/types/deals";
+import { dealsRefreshRateLimiter, getClientIp } from "@/lib/rate-limiter";
 
 export async function GET(request: NextRequest) {
     try {
@@ -25,6 +26,25 @@ export async function GET(request: NextRequest) {
         const priceCap = validPriceCaps.includes(priceCapParam) ? priceCapParam : "all";
         const familySharingParam = searchParams.get("familySharing") === "true";
         const forceRefresh = searchParams.get("refresh") === "true";
+
+        if (forceRefresh) {
+            const ip = await getClientIp();
+            const rateLimit = dealsRefreshRateLimiter.check(`deals:featured:refresh:ip:${ip}`, 1, 60);
+            if (!rateLimit.success) {
+                return NextResponse.json(
+                    {
+                        error: "Muitas solicitações de atualização. Aguarde antes de tentar novamente.",
+                        retryAfterSeconds: rateLimit.resetSeconds,
+                    },
+                    {
+                        status: 429,
+                        headers: {
+                            "Retry-After": String(rateLimit.resetSeconds),
+                        },
+                    },
+                );
+            }
+        }
 
         const data = await DealsService.getFeaturedDeals(
             filter,

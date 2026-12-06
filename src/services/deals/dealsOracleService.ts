@@ -1,6 +1,7 @@
 // src/services/deals/dealsOracleService.ts
 
 import { GoogleGenAI } from "@google/genai";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
     OracleGameRecommendation,
@@ -111,61 +112,57 @@ export class DealsOracleService {
         }
 
         try {
-            const user = await prisma.user.findUnique({
-                where: { id: userId },
-                include: {
-                    favoriteGames: { select: { title: true } },
-                    reviews: {
-                        where: { rating: { gte: 8 } },
-                        include: { game: { select: { title: true } } },
-                        take: 10,
+            const [user, dismissedRows, ownedRows] = await Promise.all([
+                prisma.user.findUnique({
+                    where: { id: userId },
+                    include: {
+                        favoriteGames: { select: { title: true } },
+                        reviews: {
+                            where: { rating: { gte: 8 } },
+                            include: { game: { select: { title: true } } },
+                            take: 10,
+                        },
+                        gameProgress: {
+                            where: { status: { in: ["COMPLETED", "ACTIVE"] } },
+                            include: { game: { select: { title: true } } },
+                            take: 15,
+                        },
+                        trackedDeals: { select: { title: true } },
                     },
-                    gameProgress: {
-                        where: { status: { in: ["COMPLETED", "ACTIVE"] } },
-                        include: { game: { select: { title: true } } },
-                        take: 15,
-                    },
-                    trackedDeals: { select: { title: true } },
-                },
-            });
+                }),
+                prisma.userDismissedDeal
+                    .findMany({
+                        where: { user_id: userId },
+                        select: { game_title: true, reason: true },
+                    })
+                    .catch(() => [] as Array<{ game_title: string; reason: string | null }>),
+                prisma.userOwnedDeal
+                    .findMany({
+                        where: { user_id: userId },
+                        select: { title: true },
+                    })
+                    .catch((ownedErr) => {
+                        console.warn(
+                            "[DealsOracleService] Failed to load owned deals for taste profile:",
+                            ownedErr,
+                        );
+                        return [] as Array<{ title: string }>;
+                    }),
+            ]);
 
-            // Buscar jogos descartados/já jogados no banco
-            let dismissedTitles: string[] = [];
-            let notInterestedTitles: string[] = [];
-            try {
-                const dismissedRows = await prisma.$queryRaw<
-                    Array<{ game_title: string; reason: string | null }>
-                >`
-                    SELECT game_title, reason FROM user_dismissed_deals WHERE user_id = ${userId}
-                `;
-                for (const r of dismissedRows) {
-                    if (r.game_title) {
-                        const norm = r.game_title.toLowerCase().trim();
-                        dismissedTitles.push(norm);
-                        if (r.reason === "not_interested") {
-                            notInterestedTitles.push(norm);
-                        }
+            const dismissedTitles: string[] = [];
+            const notInterestedTitles: string[] = [];
+            for (const r of dismissedRows) {
+                if (r.game_title) {
+                    const norm = r.game_title.toLowerCase().trim();
+                    dismissedTitles.push(norm);
+                    if (r.reason === "not_interested") {
+                        notInterestedTitles.push(norm);
                     }
                 }
-            } catch {
-                dismissedTitles = [];
-                notInterestedTitles = [];
             }
 
-            // Buscar jogos possuídos (Já Tenho / Na Biblioteca)
-            let ownedTitles: string[] = [];
-            try {
-                const ownedRows = await prisma.$queryRaw<Array<{ title: string }>>`
-                    SELECT title FROM user_owned_deals WHERE user_id = ${userId}
-                `;
-                ownedTitles = ownedRows.map((o) => o.title.trim());
-            } catch (ownedErr) {
-                console.warn(
-                    "[DealsOracleService] Failed to load owned deals for taste profile:",
-                    ownedErr,
-                );
-                ownedTitles = [];
-            }
+            const ownedTitles = ownedRows.map((o) => o.title.trim());
 
             const favorites: string[] = [];
             const excludedTitles = new Set<string>(dismissedTitles);
@@ -683,6 +680,21 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
         return updated;
     }
 
+    private static parseRecommendationsJson(
+        raw: Prisma.JsonValue | null | undefined,
+    ): OracleGameRecommendation[] {
+        if (!raw) return [];
+        if (typeof raw === "string") {
+            try {
+                const parsed = JSON.parse(raw);
+                return Array.isArray(parsed) ? (parsed as OracleGameRecommendation[]) : [];
+            } catch {
+                return [];
+            }
+        }
+        return Array.isArray(raw) ? (raw as unknown as OracleGameRecommendation[]) : [];
+    }
+
     /**
      * Retorna os títulos (em minúsculas) que o usuário já possui ou descartou.
      */
@@ -692,12 +704,18 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
 
         try {
             const [dismissedRows, ownedRows] = await Promise.all([
-                prisma.$queryRaw<Array<{ game_title: string }>>`
-                    SELECT game_title FROM user_dismissed_deals WHERE user_id = ${userId}
-                `.catch(() => []),
-                prisma.$queryRaw<Array<{ title: string }>>`
-                    SELECT title FROM user_owned_deals WHERE user_id = ${userId}
-                `.catch(() => []),
+                prisma.userDismissedDeal
+                    .findMany({
+                        where: { user_id: userId },
+                        select: { game_title: true },
+                    })
+                    .catch(() => [] as Array<{ game_title: string }>),
+                prisma.userOwnedDeal
+                    .findMany({
+                        where: { user_id: userId },
+                        select: { title: true },
+                    })
+                    .catch(() => [] as Array<{ title: string }>),
             ]);
 
             for (const d of dismissedRows) {
@@ -746,25 +764,14 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
         // 2. Verificar persistência permanente no PostgreSQL (se não for forceRefresh com IA)
         if (!forceRefresh && userId) {
             try {
-                const savedRows = await prisma.$queryRaw<
-                    Array<{
-                        recommendations: OracleGameRecommendation[] | string;
-                        taste_summary: string | null;
-                        generated_at: Date;
-                    }>
-                >`
-                    SELECT recommendations, taste_summary, generated_at
-                    FROM user_oracle_recommendations
-                    WHERE user_id = ${userId}
-                `;
-                if (savedRows && savedRows.length > 0) {
-                    const row = savedRows[0];
-                    let recs: OracleGameRecommendation[] =
-                        typeof row.recommendations === "string"
-                            ? (JSON.parse(row.recommendations) as OracleGameRecommendation[])
-                            : row.recommendations;
+                const savedRow = await prisma.userOracleRecommendation.findUnique({
+                    where: { user_id: userId },
+                    select: { recommendations: true, taste_summary: true, generated_at: true },
+                });
+                if (savedRow) {
+                    let recs = DealsOracleService.parseRecommendationsJson(savedRow.recommendations);
 
-                    if (Array.isArray(recs) && recs.length > 0) {
+                    if (recs.length > 0) {
                         // Checar se os preços estão desatualizados (mais de 30 min ou nunca verificados)
                         const lastChecked = recs[0]?.priceCheckedAt
                             ? new Date(recs[0].priceCheckedAt).getTime()
@@ -777,12 +784,12 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
                         if (isPriceStale) {
                             try {
                                 recs = await DealsOracleService.refreshRecommendationsPrices(recs);
-                                const updatedJson = JSON.stringify(recs);
-                                await prisma.$executeRaw`
-                                    UPDATE user_oracle_recommendations
-                                    SET recommendations = ${updatedJson}::jsonb
-                                    WHERE user_id = ${userId}
-                                `;
+                                await prisma.userOracleRecommendation.update({
+                                    where: { user_id: userId },
+                                    data: {
+                                        recommendations: recs as unknown as Prisma.InputJsonValue,
+                                    },
+                                });
                             } catch (refreshErr) {
                                 console.warn(
                                     "[DealsOracleService] Error refreshing prices from Steam:",
@@ -809,9 +816,9 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
                             recommendations: filteredRecs,
                             onSale,
                             onRadar,
-                            tasteSummary: row.taste_summary || "Perfil personalizado da Guilda",
-                            generatedAt: row.generated_at
-                                ? new Date(row.generated_at).toISOString()
+                            tasteSummary: savedRow.taste_summary || "Perfil personalizado da Guilda",
+                            generatedAt: savedRow.generated_at
+                                ? new Date(savedRow.generated_at).toISOString()
                                 : new Date().toISOString(),
                             pricesUpdatedAt: latestCheckedAt,
                             cached: !isPriceStale && !refreshPrices,
@@ -872,24 +879,18 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
                 );
             } else if (userId) {
                 try {
-                    const savedRows = await prisma.$queryRaw<
-                        Array<{ recommendations: OracleGameRecommendation[] | string }>
-                    >`
-                        SELECT recommendations FROM user_oracle_recommendations WHERE user_id = ${userId}
-                    `;
-                    if (savedRows && savedRows.length > 0) {
-                        const recs =
-                            typeof savedRows[0].recommendations === "string"
-                                ? (JSON.parse(
-                                      savedRows[0].recommendations,
-                                  ) as OracleGameRecommendation[])
-                                : savedRows[0].recommendations;
-                        if (Array.isArray(recs)) {
-                            currentSurviving = recs.filter(
-                                (r: OracleGameRecommendation) =>
-                                    !userExclusions.has(r.title.toLowerCase().trim()),
-                            );
-                        }
+                    const savedRow = await prisma.userOracleRecommendation.findUnique({
+                        where: { user_id: userId },
+                        select: { recommendations: true },
+                    });
+                    if (savedRow) {
+                        const recs = DealsOracleService.parseRecommendationsJson(
+                            savedRow.recommendations,
+                        );
+                        currentSurviving = recs.filter(
+                            (r: OracleGameRecommendation) =>
+                                !userExclusions.has(r.title.toLowerCase().trim()),
+                        );
                     }
                 } catch {}
             }
@@ -976,15 +977,22 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
         // Persistência permanente no PostgreSQL
         if (userId) {
             try {
-                const recsJson = JSON.stringify(recommendations);
-                await prisma.$executeRaw`
-                    INSERT INTO user_oracle_recommendations (user_id, recommendations, taste_summary, generated_at)
-                    VALUES (${userId}, ${recsJson}::jsonb, ${tasteSummary}, NOW())
-                    ON CONFLICT (user_id) DO UPDATE SET
-                        recommendations = EXCLUDED.recommendations,
-                        taste_summary = EXCLUDED.taste_summary,
-                        generated_at = NOW()
-                `;
+                const recsJson = recommendations as unknown as Prisma.InputJsonValue;
+                const now = new Date();
+                await prisma.userOracleRecommendation.upsert({
+                    where: { user_id: userId },
+                    create: {
+                        user_id: userId,
+                        recommendations: recsJson,
+                        taste_summary: tasteSummary,
+                        generated_at: now,
+                    },
+                    update: {
+                        recommendations: recsJson,
+                        taste_summary: tasteSummary,
+                        generated_at: now,
+                    },
+                });
             } catch (dbSaveErr) {
                 console.warn(
                     "[DealsOracleService] Failed saving recommendations to DB:",
@@ -1009,41 +1017,48 @@ Retorne APENAS um JSON válido contendo uma lista de ${count} objetos com este f
 
         if (userId) {
             try {
-                await prisma.$executeRaw`
-                    INSERT INTO user_dismissed_deals (id, user_id, game_title, steam_app_id, reason, created_at)
-                    VALUES (gen_random_uuid(), ${userId}, ${normalizedTitle}, ${steamAppId || null}, ${reason}, NOW())
-                    ON CONFLICT (user_id, game_title) DO UPDATE SET
-                        reason = EXCLUDED.reason,
-                        created_at = NOW()
-                `;
+                await prisma.userDismissedDeal.upsert({
+                    where: {
+                        user_id_game_title: {
+                            user_id: userId,
+                            game_title: normalizedTitle,
+                        },
+                    },
+                    create: {
+                        user_id: userId,
+                        game_title: normalizedTitle,
+                        steam_app_id: steamAppId || null,
+                        reason,
+                    },
+                    update: {
+                        reason,
+                        created_at: new Date(),
+                    },
+                });
             } catch (err) {
                 console.warn("[DealsOracleService] Failed to persist dismissed deal in db:", err);
             }
 
             try {
-                const savedRows = await prisma.$queryRaw<
-                    Array<{ recommendations: OracleGameRecommendation[] | string }>
-                >`
-                    SELECT recommendations FROM user_oracle_recommendations WHERE user_id = ${userId}
-                `;
-                if (savedRows && savedRows.length > 0) {
-                    const recs =
-                        typeof savedRows[0].recommendations === "string"
-                            ? (JSON.parse(
-                                  savedRows[0].recommendations,
-                              ) as OracleGameRecommendation[])
-                            : savedRows[0].recommendations;
-                    if (Array.isArray(recs)) {
+                const savedRow = await prisma.userOracleRecommendation.findUnique({
+                    where: { user_id: userId },
+                    select: { recommendations: true },
+                });
+                if (savedRow) {
+                    const recs = DealsOracleService.parseRecommendationsJson(
+                        savedRow.recommendations,
+                    );
+                    if (recs.length > 0) {
                         const updatedRecs = recs.filter(
                             (r: OracleGameRecommendation) =>
                                 r.title.toLowerCase().trim() !== normalizedTitle,
                         );
-                        const updatedJson = JSON.stringify(updatedRecs);
-                        await prisma.$executeRaw`
-                            UPDATE user_oracle_recommendations
-                            SET recommendations = ${updatedJson}::jsonb
-                            WHERE user_id = ${userId}
-                        `;
+                        await prisma.userOracleRecommendation.update({
+                            where: { user_id: userId },
+                            data: {
+                                recommendations: updatedRecs as unknown as Prisma.InputJsonValue,
+                            },
+                        });
                     }
                 }
             } catch (recErr) {

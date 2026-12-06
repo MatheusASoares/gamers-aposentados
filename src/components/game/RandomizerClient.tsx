@@ -89,11 +89,17 @@ export function RandomizerClient({
 
     const [cycleText, setCycleText] = useState<string>("");
     const cycleIntervalRef = useRef<NodeJS.Timeout | null>(null);
+    const testRollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     useEffect(() => {
         return () => {
             if (cycleIntervalRef.current) {
                 clearInterval(cycleIntervalRef.current);
+                cycleIntervalRef.current = null;
+            }
+            if (testRollTimeoutRef.current) {
+                clearTimeout(testRollTimeoutRef.current);
+                testRollTimeoutRef.current = null;
             }
         };
     }, []);
@@ -174,7 +180,7 @@ export function RandomizerClient({
                 setLockStatus(status);
 
                 // Fetch active pause pending proposals
-                const proposals = await getPendingSpecialGameProposals(type);
+                const proposals = await getPendingSpecialGameProposals(type, activeGuild?.id);
                 setPendingProposals(proposals);
             } catch (err) {
                 console.error("Error loading pool:", err);
@@ -236,11 +242,7 @@ export function RandomizerClient({
         loadPool(questType);
 
         fetchPastIncompleteGames();
-
-        getPendingSpecialGameProposals(questType, activeGuild?.id).then((proposals) => {
-            setPendingProposals(proposals);
-        });
-    }, [questType, loadPool, fetchPastIncompleteGames, activeGuild?.id]);
+    }, [questType, loadPool, fetchPastIncompleteGames]);
 
     const handleInsertSpecialGame = async (gameToInsert: {
         id?: string;
@@ -251,7 +253,7 @@ export function RandomizerClient({
         setIsInsertingSpecial(true);
         setSaveStatus(null);
         try {
-            const res = await proposeSpecialGame(questType, gameToInsert);
+            const res = await proposeSpecialGame(questType, gameToInsert, activeGuild?.id);
             if (res.success) {
                 setSaveStatus({
                     success: true,
@@ -259,7 +261,7 @@ export function RandomizerClient({
                         res.message ||
                         `Proposta de Pausa Ativa enviada para "${gameToInsert.nome}". Aguardando confirmação do outro jogador.`,
                 });
-                const proposals = await getPendingSpecialGameProposals(questType);
+                const proposals = await getPendingSpecialGameProposals(questType, activeGuild?.id);
                 setPendingProposals(proposals);
                 return true;
             } else {
@@ -497,13 +499,23 @@ export function RandomizerClient({
             "Starfield",
             "Final Fantasy VII",
         ];
+        if (cycleIntervalRef.current) {
+            clearInterval(cycleIntervalRef.current);
+            cycleIntervalRef.current = null;
+        }
+        if (testRollTimeoutRef.current) {
+            clearTimeout(testRollTimeoutRef.current);
+            testRollTimeoutRef.current = null;
+        }
+
         let idx = 0;
         cycleIntervalRef.current = setInterval(() => {
             setCycleText(sampleGames[idx]);
             idx = (idx + 1) % sampleGames.length;
         }, 120);
 
-        setTimeout(() => {
+        testRollTimeoutRef.current = setTimeout(() => {
+            testRollTimeoutRef.current = null;
             if (cycleIntervalRef.current) {
                 clearInterval(cycleIntervalRef.current);
                 cycleIntervalRef.current = null;
