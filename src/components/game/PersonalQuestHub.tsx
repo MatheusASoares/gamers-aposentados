@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { useSession } from "next-auth/react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
@@ -48,7 +47,6 @@ interface PersonalQuestHubProps {
 
 export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQuestHubProps) {
     const router = useRouter();
-    const { data: session } = useSession();
 
     const [questType, setQuestType] = useState<QuestType>("MAIN");
     const [mode, setMode] = useState<"DIRECT" | "ROULETTE">("DIRECT");
@@ -58,7 +56,6 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
         activeMain: ActiveQuestDTO | null;
         activeSide: ActiveQuestDTO | null;
     }>({ activeMain: null, activeSide: null });
-    const [isLoadingActive, setIsLoadingActive] = useState(true);
 
     // Seleção direta
     const [directGame, setDirectGame] = useState<GameSearchResult | null>(null);
@@ -67,7 +64,6 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
     // Roleta Solo
     const [soloCandidates, setSoloCandidates] = useState<GameSearchResult[]>([]);
     const [isRolling, setIsRolling] = useState(false);
-    const [winner, setWinner] = useState<GameSearchResult | null>(null);
     const rollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const isMountedRef = useRef(true);
 
@@ -90,21 +86,18 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
     const [feedback, setFeedback] = useState<{ success?: boolean; message?: string } | null>(null);
 
     // Carregar quests ativas
-    const reloadActiveQuests = async () => {
-        setIsLoadingActive(true);
+    const reloadActiveQuests = useCallback(async () => {
         try {
             const data = await getUserPersonalActiveQuests(currentUserId);
             setActiveQuests(data);
         } catch (err) {
             console.error("Erro ao carregar quests ativas:", err);
-        } finally {
-            setIsLoadingActive(false);
         }
-    };
+    }, [currentUserId]);
 
     useEffect(() => {
         reloadActiveQuests();
-    }, [currentUserId]);
+    }, [reloadActiveQuests]);
 
     const activeQuest = questType === "MAIN" ? activeQuests.activeMain : activeQuests.activeSide;
 
@@ -170,7 +163,6 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
 
         setIsRolling(true);
         setFeedback(null);
-        setWinner(null);
 
         if (rollIntervalRef.current) {
             clearInterval(rollIntervalRef.current);
@@ -189,8 +181,6 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                 return;
             }
 
-            const randomPick = soloCandidates[Math.floor(Math.random() * soloCandidates.length)];
-            setWinner(randomPick);
             counter++;
 
             if (counter >= totalSpins) {
@@ -221,11 +211,6 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
 
                 if (res.success && "game" in res && res.game) {
                     const winGame = res.game;
-                    setWinner({
-                        id: winGame.igdb_id || winGame.id,
-                        nome: winGame.title,
-                        imageUrl: winGame.cover_url || "/placeholder-game.jpg",
-                    });
                     setFeedback({
                         success: true,
                         message: `🎲 Sorteado! "${winGame.title}" foi definido como sua quest ativa!`,
@@ -428,7 +413,7 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                                     className="object-cover"
                                     sizes="96px"
                                 />
-                                <div className="absolute top-1.5 left-1.5 rounded bg-black/80 px-1.5 py-0.5 text-[9px] font-black uppercase text-amber-400 border border-amber-400/40">
+                                <div className="absolute top-1.5 left-1.5 rounded bg-black/80 px-1.5 py-0.5 text-xs font-black uppercase text-amber-400 border border-amber-400/40">
                                     Ativo
                                 </div>
                             </div>

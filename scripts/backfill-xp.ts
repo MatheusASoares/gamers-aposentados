@@ -1,5 +1,5 @@
 import { prisma } from "../src/lib/prisma";
-import { calculateGameXP, calculateLevelFromXP, getRankTierTitle } from "../src/app/lib/xp-engine";
+import { calculateGameXP, calculateLevelFromXP, getFailedRollsCountByGameIds, getRankTierTitle } from "../src/app/lib/xp-engine";
 
 async function main() {
   console.log("Starting Retroactive XP & Level Backfill...");
@@ -22,13 +22,17 @@ async function main() {
       },
     });
 
+    const failedRollsByGame = await getFailedRollsCountByGameIds(
+      completedProgresses.map((p) => p.game_id)
+    );
+
     let totalXP = 0;
     for (const progress of completedProgresses) {
       const xp = calculateGameXP({
         hltbHours: progress.game.hltb_time,
         questType: progress.game.quest_type,
         isPlatinum: progress.is_platinum,
-        failedRollsCount: 0,
+        failedRollsCount: failedRollsByGame.get(progress.game_id) ?? 0,
       });
       totalXP += xp;
       console.log(`  - Game: "${progress.game.title}" (${progress.game.quest_type}) -> +${xp} XP`);

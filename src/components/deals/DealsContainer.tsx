@@ -46,7 +46,7 @@ const LOCAL_STORAGE_OWNED_KEY = "ga_owned_deals";
 
 export function DealsContainer() {
     const router = useRouter();
-    const { data: session, status } = useSession();
+    const { status } = useSession();
     const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
     const [serverAuth, setServerAuth] = useState<boolean | null>(null);
     const isAuthenticated = status === "authenticated" || serverAuth === true;

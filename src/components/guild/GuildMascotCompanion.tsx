@@ -46,7 +46,6 @@ function MascotSpeechIcon({
 
 export function GuildMascotCompanion({
   mascot,
-  guildLevel,
   className,
   size = "md",
   interactive = true,
@@ -210,7 +209,7 @@ export function GuildMascotCompanion({
     };
   }, [interactive]);
 
-  const handlePoke = (e: React.MouseEvent) => {
+  const handlePoke = (e: React.MouseEvent | React.KeyboardEvent) => {
     e.stopPropagation();
     if (!interactive) return;
 
@@ -225,6 +224,14 @@ export function GuildMascotCompanion({
     timeoutRef.current = setTimeout(() => {
       setSpeechBubble(null);
     }, 4500);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (!interactive) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      handlePoke(e);
+    }
   };
 
   if (!mascot || !mascot.assetUrl) {
@@ -320,10 +327,16 @@ export function GuildMascotCompanion({
           {/* Clickable Mascot Body */}
           <div
             onClick={handlePoke}
+            onKeyDown={interactive ? handleKeyDown : undefined}
+            role={interactive ? "button" : undefined}
+            tabIndex={interactive ? 0 : undefined}
+            aria-label={interactive ? `Interagir com o mascote ${mascot.name}` : undefined}
             title={interactive ? "Clique para interagir com o mascote!" : undefined}
             className={cn(
               "group relative transition-transform duration-200",
-              interactive ? "cursor-pointer hover:scale-105 active:scale-95" : "cursor-default",
+              interactive
+                ? "cursor-pointer hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary rounded-2xl"
+                : "cursor-default",
               dimensions
             )}
           >

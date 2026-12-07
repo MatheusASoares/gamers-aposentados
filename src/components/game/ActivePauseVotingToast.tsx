@@ -5,7 +5,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { SpecialProposalDTO, voteSpecialGameProposal } from "@/app/lib/special-game-actions";
 import { SpecialReleaseBadge } from "./SpecialReleaseBadge";
-import { Check, X, Loader2, Sparkles, Swords, Compass } from "lucide-react";
+import { Check, X, Loader2, Swords, Compass } from "lucide-react";
 
 interface ActivePauseVotingToastProps {
     proposals: SpecialProposalDTO[];

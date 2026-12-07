@@ -34,7 +34,6 @@ test.describe("Deals Curated Pool Integrity", () => {
     });
 
     test("no duplicate steamAppIds or slugs in curated pool", () => {
-        const appIds = CURATED_GAMES_POOL.map((g) => g.steamAppId);
         const slugs = CURATED_GAMES_POOL.map((g) => g.slug);
 
         // Check unique slugs

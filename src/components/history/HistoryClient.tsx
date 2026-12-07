@@ -13,11 +13,6 @@ import {
     Search,
     X,
     Filter,
-    Calendar,
-    SlidersHorizontal,
-    Clock,
-    Sparkles,
-    Swords,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";

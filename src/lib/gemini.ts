@@ -1,13 +1,21 @@
 import { GoogleGenAI } from "@google/genai";
-import dotenv from "dotenv";
 
-// Carrega .env.local se disponível
-dotenv.config({ path: ".env.local" });
+let cachedClient: GoogleGenAI | null = null;
+let cachedApiKey: string | null = null;
 
-if (!process.env.GEMINI_API_KEY) {
-    throw new Error("GEMINI_API_KEY is not set in environment variables");
+export function getGeminiClient(): GoogleGenAI {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+        throw new Error("GEMINI_API_KEY is not set in environment variables");
+    }
+    if (!cachedClient || cachedApiKey !== apiKey) {
+        cachedClient = new GoogleGenAI({ apiKey });
+        cachedApiKey = apiKey;
+    }
+    return cachedClient;
 }
 
-export const ai = new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY,
-});
+export function resetGeminiClientForTests(): void {
+    cachedClient = null;
+    cachedApiKey = null;
+}

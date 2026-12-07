@@ -10,11 +10,8 @@ import {
     ChevronDown,
     ChevronUp,
     ExternalLink,
-    Sparkles,
-    ShieldAlert,
-    Gamepad2,
 } from "lucide-react";
-import { getSteamSaleStatus, getTimeRemaining, SteamSaleEvent } from "@/lib/constants/steam-sales";
+import { getSteamSaleStatus, getTimeRemaining } from "@/lib/constants/steam-sales";
 import { cn } from "@/lib/utils";
 
 const emptySubscribe = () => () => {};

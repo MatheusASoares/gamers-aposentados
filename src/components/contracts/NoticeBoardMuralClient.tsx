@@ -274,7 +274,7 @@ export function NoticeBoardMuralClient({
                             <div className="flex flex-col items-start gap-1">
                                 <span
                                     className={cn(
-                                        "rounded-full border px-2.5 py-0.5 text-[10px] sm:text-xs font-black tracking-wider uppercase",
+                                        "rounded-full border px-2.5 py-0.5 text-xs font-black tracking-wider uppercase",
                                         badgeText === "Main Quest"
                                             ? "border-amber-400/20 bg-amber-400/10 text-amber-400"
                                             : "border-[#bd0df2]/20 bg-[#bd0df2]/10 text-[#bd0df2]",
@@ -626,7 +626,7 @@ export function NoticeBoardMuralClient({
                                         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#bd0df2]/20 text-[#bd0df2] border border-[#bd0df2]/40 shadow-inner">
                                             <Sparkles className="h-5 w-5" />
                                         </div>
-                                        <span className="rounded-full bg-[#bd0df2]/20 border border-[#bd0df2]/40 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-[#bd0df2]">
+                                        <span className="rounded-full bg-[#bd0df2]/20 border border-[#bd0df2]/40 px-2 py-0.5 text-xs font-black uppercase tracking-wider text-[#bd0df2]">
                                             ✦ IA Gemini
                                         </span>
                                     </div>
@@ -657,7 +657,7 @@ export function NoticeBoardMuralClient({
                                         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 shadow-inner">
                                             <Zap className="h-5 w-5" />
                                         </div>
-                                        <span className="rounded-full bg-zinc-800/80 border border-zinc-700 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-cyan-400">
+                                        <span className="rounded-full bg-zinc-800/80 border border-zinc-700 px-2 py-0.5 text-xs font-black uppercase tracking-wider text-cyan-400">
                                             0 Tokens
                                         </span>
                                     </div>

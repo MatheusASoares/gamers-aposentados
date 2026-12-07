@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { Clock, Star, TrendingUp, Trophy, Dices, Gamepad2, Moon, PlusCircle, Sparkles } from "lucide-react";
+import { Clock, Star, TrendingUp, Trophy, Dices, Gamepad2, Moon, PlusCircle } from "lucide-react";
 import { UserLink } from "@/components/ui/user-link";
 import { SpecialReleaseBadge } from "@/components/game/SpecialReleaseBadge";
 

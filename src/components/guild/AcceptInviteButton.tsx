@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Sparkles, Loader2, Check } from "lucide-react";
+import { Sparkles, Loader2 } from "lucide-react";
 import { joinGuildByInviteCode } from "@/app/lib/guild-actions";
 import { useRouter } from "next/navigation";
 

@@ -319,7 +319,7 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
                                                 <span className="text-sm font-black text-white truncate">
                                                     {name || user?.name || "Gamer"}
                                                 </span>
-                                                <span className="inline-flex items-center gap-1 rounded-md border border-[#bd0df2]/40 bg-[#bd0df2]/15 px-2 py-0.5 text-[10px] font-bold text-[#bd0df2]">
+                                                <span className="inline-flex items-center gap-1 rounded-md border border-[#bd0df2]/40 bg-[#bd0df2]/15 px-2 py-0.5 text-xs font-bold text-[#bd0df2]">
                                                     Nível {userLevel}
                                                 </span>
                                             </div>

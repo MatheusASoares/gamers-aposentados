@@ -1,4 +1,4 @@
-import { ai } from "@/lib/gemini";
+import { getGeminiClient } from "@/lib/gemini";
 import { getGameContextIGDB } from "@/app/lib/igdb";
 
 export interface GeneratedContract {
@@ -81,7 +81,7 @@ export async function generateContractsForGame(game: {
     if (canExecuteWebSearch()) {
         console.log(`[NoticeBoardService] Iniciando busca na web com Gemini para enriquecer "${title}".`);
         try {
-            const searchResponse = await ai.models.generateContent({
+            const searchResponse = await getGeminiClient().models.generateContent({
                 model: "gemini-2.5-flash",
                 contents: `Pesquise a estrutura de campanha/modo carreira do jogo "${title}". Liste em detalhes: os nomes reais de todos os capítulos, atos, fases ou tiers (com exemplos de músicas, fases ou metas marcantes de cada um), nomes dos chefes reais de cada fase, e a ordem de progressão linear oficial da história.`,
                 config: {
@@ -125,7 +125,7 @@ export async function generateContractsForGame(game: {
 
 
     try {
-        const response = await ai.models.generateContent({
+        const response = await getGeminiClient().models.generateContent({
             model: "gemini-2.5-flash",
             contents: prompt,
             config: {

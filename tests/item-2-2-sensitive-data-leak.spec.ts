@@ -8,7 +8,8 @@ test.describe("Item 2.2 — Bloqueio de Vazamento de Senha (Hash Bcrypt) e E-mai
     fs.readFileSync(path.join(process.cwd(), rel), "utf-8");
 
   test("verificação estrutural: api/pools, page.tsx e Leaderboard não expõem user: true, nominator: true nem email", () => {
-    const poolsApiSrc = readSrc("src/app/api/pools/route.ts");
+    const poolsApiSrc =
+      readSrc("src/app/api/pools/route.ts") + "\n" + readSrc("src/lib/pools-api.ts");
     const homePageSrc = readSrc("src/app/(main)/page.tsx");
     const leaderboardSrc = readSrc("src/components/dashboard/Leaderboard.tsx");
 

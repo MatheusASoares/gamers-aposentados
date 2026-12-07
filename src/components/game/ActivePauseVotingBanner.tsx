@@ -16,12 +16,10 @@ interface ActivePauseVotingBannerProps {
 export function ActivePauseVotingBanner({
     proposals,
     currentUserId,
-    currentUserEmail,
 }: ActivePauseVotingBannerProps) {
     const router = useRouter();
     const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
     const [statusMessage, setStatusMessage] = useState<{ id: string; text: string; type: "success" | "error" } | null>(null);
-    const [toastDismissed, setToastDismissed] = useState<Record<string, boolean>>({});
 
     if (!proposals || proposals.length === 0) {
         return null;
@@ -91,7 +89,6 @@ export function ActivePauseVotingBanner({
                 const isMain = proposal.quest_type === "MAIN_QUEST";
                 const isLoading = actionLoadingId === proposal.id;
                 const msg = statusMessage?.id === proposal.id ? statusMessage : null;
-                const isDismissed = toastDismissed[proposal.id];
                 const approvedVotesCount = proposal.votes.filter((v) => v.approved).length;
                 const quorumTarget = Math.max(2, approvedVotesCount);
 

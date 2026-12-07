@@ -5,10 +5,8 @@ import { prisma } from "../src/lib/prisma";
 import {
     BatchSyncSchema,
     processFavoritesSync,
-} from "../src/app/api/deals/favorites/route";
-import {
     processOwnedSync,
-} from "../src/app/api/deals/owned/route";
+} from "../src/lib/deals-sync";
 
 test.describe("Security & Batch Ingestion: Deals APIs (Audit Item 2.1)", () => {
     const timestamp = Date.now();
@@ -85,13 +83,13 @@ test.describe("Security & Batch Ingestion: Deals APIs (Audit Item 2.1)", () => {
         test("processFavoritesSync rejects unauthenticated call with HTTP 401", async () => {
             const res = await processFavoritesSync(undefined, [{ id: "1", title: "Game" }]);
             expect(res.status).toBe(401);
-            expect((res.body as any).isAuthenticated).toBe(false);
+            expect((res.body as { isAuthenticated?: boolean }).isAuthenticated).toBe(false);
         });
 
         test("processOwnedSync rejects unauthenticated call with HTTP 401", async () => {
             const res = await processOwnedSync(null, [{ id: "1", title: "Game" }]);
             expect(res.status).toBe(401);
-            expect((res.body as any).isAuthenticated).toBe(false);
+            expect((res.body as { isAuthenticated?: boolean }).isAuthenticated).toBe(false);
         });
     });
 
@@ -104,7 +102,7 @@ test.describe("Security & Batch Ingestion: Deals APIs (Audit Item 2.1)", () => {
 
             const response = await processFavoritesSync(testUser.id, oversized);
             expect(response.status).toBe(400);
-            expect((response.body as any).error).toBe("Payload inválido para syncItems");
+            expect((response.body as { error?: string }).error).toBe("Payload inválido para syncItems");
         });
 
         test("processFavoritesSync ingests batch atomically and supports skipDuplicates", async () => {
@@ -116,7 +114,7 @@ test.describe("Security & Batch Ingestion: Deals APIs (Audit Item 2.1)", () => {
 
             const res1 = await processFavoritesSync(testUser.id, batch);
             expect(res1.status).toBe(200);
-            expect((res1.body as any).syncedCount).toBe(3);
+            expect((res1.body as { syncedCount?: number }).syncedCount).toBe(3);
 
             // Payload with in-memory duplicates and existing database duplicates
             const batchWithDupes = [
@@ -128,7 +126,7 @@ test.describe("Security & Batch Ingestion: Deals APIs (Audit Item 2.1)", () => {
             const res2 = await processFavoritesSync(testUser.id, batchWithDupes);
             expect(res2.status).toBe(200);
             // Total should be 4 (fav-1, fav-2, fav-3, fav-4)
-            expect((res2.body as any).syncedCount).toBe(4);
+            expect((res2.body as { syncedCount?: number }).syncedCount).toBe(4);
 
             const dbDeals = await prisma.userTrackedDeal.findMany({
                 where: { user_id: testUser.id },
@@ -146,7 +144,7 @@ test.describe("Security & Batch Ingestion: Deals APIs (Audit Item 2.1)", () => {
 
             const response = await processOwnedSync(testUser.id, oversized);
             expect(response.status).toBe(400);
-            expect((response.body as any).error).toBe("Payload inválido para syncItems");
+            expect((response.body as { error?: string }).error).toBe("Payload inválido para syncItems");
         });
 
         test("processOwnedSync ingests batch atomically and handles duplicates gracefully", async () => {
@@ -157,7 +155,7 @@ test.describe("Security & Batch Ingestion: Deals APIs (Audit Item 2.1)", () => {
 
             const res1 = await processOwnedSync(testUser.id, batch);
             expect(res1.status).toBe(200);
-            expect((res1.body as any).syncedCount).toBe(2);
+            expect((res1.body as { syncedCount?: number }).syncedCount).toBe(2);
 
             // Re-sync with overlapping items
             const batchReSync = [
@@ -167,7 +165,7 @@ test.describe("Security & Batch Ingestion: Deals APIs (Audit Item 2.1)", () => {
 
             const res2 = await processOwnedSync(testUser.id, batchReSync);
             expect(res2.status).toBe(200);
-            expect((res2.body as any).syncedCount).toBe(3);
+            expect((res2.body as { syncedCount?: number }).syncedCount).toBe(3);
 
             const dbOwned = await prisma.userOwnedDeal.findMany({
                 where: { user_id: testUser.id },

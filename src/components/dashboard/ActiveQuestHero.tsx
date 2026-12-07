@@ -46,10 +46,12 @@ export function ActiveQuestHero({ progress, activePool }: ActiveQuestHeroProps) 
     const game = progress?.game || activePool?.winner_game;
 
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setPercentage(progress?.progress_percentage || 0);
     }, [progress?.progress_percentage, progress?.game?.id, activePool?.winner_game?.id]);
 
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setIsUpdating(false);
     }, [progress?.game?.id, activePool?.winner_game?.id]);
 
@@ -198,7 +200,13 @@ export function ActiveQuestHero({ progress, activePool }: ActiveQuestHeroProps) 
                         <div className="pt-2">
                             <ThemedProgressBar
                                 value={progress.progress_percentage}
-                                status={progress.status as any}
+                                status={
+                                    progress.status === "COMPLETED" ||
+                                    progress.status === "DROPPED" ||
+                                    progress.status === "SUGGESTED"
+                                        ? progress.status
+                                        : "ACTIVE"
+                                }
                                 label={
                                     <span>
                                         Progresso{" "}

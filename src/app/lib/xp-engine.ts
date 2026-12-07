@@ -204,6 +204,39 @@ export function calculateReviewXP({
   return textXP + screenshotXP;
 }
 
+export async function getFailedRollsCountByGameIds(
+  gameIds: string[]
+): Promise<Map<string, number>> {
+  const uniqueGameIds = Array.from(new Set(gameIds.filter(Boolean)));
+  const counts = new Map<string, number>();
+  if (uniqueGameIds.length === 0) {
+    return counts;
+  }
+
+  const entries = await prisma.poolEntry.findMany({
+    where: {
+      game_id: { in: uniqueGameIds },
+      pool: { status: 'CLOSED' },
+    },
+    select: {
+      game_id: true,
+      pool: {
+        select: {
+          winner_game_id: true,
+        },
+      },
+    },
+  });
+
+  for (const entry of entries) {
+    if (entry.pool.winner_game_id !== entry.game_id) {
+      counts.set(entry.game_id, (counts.get(entry.game_id) || 0) + 1);
+    }
+  }
+
+  return counts;
+}
+
 /**
  * Recalculates and updates total XP, level, and default title for a given user.
  */
@@ -229,13 +262,17 @@ export async function recalculateUserXPAndLevel(userId: string) {
     }),
   ]);
 
+  const failedRollsByGame = await getFailedRollsCountByGameIds(
+    completedProgresses.map((p) => p.game_id)
+  );
+
   let totalXP = 0;
   for (const progress of completedProgresses) {
     const gameXP = calculateGameXP({
       hltbHours: progress.game.hltb_time,
       questType: resolveProgressQuestType(progress),
       isPlatinum: progress.is_platinum,
-      failedRollsCount: 0,
+      failedRollsCount: failedRollsByGame.get(progress.game_id) ?? 0,
     });
     totalXP += gameXP;
   }
@@ -286,6 +323,7 @@ export async function recalculateAllUsersXPAndLevel(chunkSize = 50): Promise<{ c
         status: "COMPLETED",
       },
       select: {
+        game_id: true,
         user_id: true,
         is_platinum: true,
         quest_type: true,
@@ -310,6 +348,10 @@ export async function recalculateAllUsersXPAndLevel(chunkSize = 50): Promise<{ c
     return { count: 0 };
   }
 
+  const failedRollsByGame = await getFailedRollsCountByGameIds(
+    allProgresses.map((p) => p.game_id)
+  );
+
   // Agrupa game XP por usuário
   const gameXPByUser = new Map<string, number>();
   for (const progress of allProgresses) {
@@ -317,7 +359,7 @@ export async function recalculateAllUsersXPAndLevel(chunkSize = 50): Promise<{ c
       hltbHours: progress.game.hltb_time,
       questType: resolveProgressQuestType(progress),
       isPlatinum: progress.is_platinum,
-      failedRollsCount: 0,
+      failedRollsCount: failedRollsByGame.get(progress.game_id) ?? 0,
     });
     gameXPByUser.set(progress.user_id, (gameXPByUser.get(progress.user_id) || 0) + gameXP);
   }

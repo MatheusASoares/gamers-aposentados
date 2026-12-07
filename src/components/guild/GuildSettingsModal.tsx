@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Settings, Sparkles, Loader2, Link2, Shield, Dices, Layers } from "lucide-react";
+import { Settings, Sparkles, Loader2, Link2, Dices, Layers } from "lucide-react";
 import {
     Dialog,
     DialogContent,
@@ -134,10 +134,14 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
 
                     {/* Guild Name */}
                     <div className="space-y-1.5">
-                        <label className="text-xs font-black uppercase tracking-wider text-zinc-300">
+                        <label
+                            htmlFor="guild-settings-name"
+                            className="text-xs font-black uppercase tracking-wider text-zinc-300"
+                        >
                             Nome da Guilda *
                         </label>
                         <input
+                            id="guild-settings-name"
                             type="text"
                             value={name}
                             onChange={(e) => handleNameChange(e.target.value)}
@@ -152,7 +156,10 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                     {/* Reactive Invite Code */}
                     <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
-                            <label className="text-xs font-black uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
+                            <label
+                                htmlFor="guild-settings-invite-code"
+                                className="text-xs font-black uppercase tracking-wider text-zinc-300 flex items-center gap-1.5"
+                            >
                                 <Link2 className="h-3.5 w-3.5 text-amber-400" />
                                 Código de Convite *
                             </label>
@@ -161,6 +168,7 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                             </span>
                         </div>
                         <input
+                            id="guild-settings-invite-code"
                             type="text"
                             value={inviteCode}
                             onChange={(e) => handleInviteCodeChange(e.target.value)}
@@ -177,10 +185,14 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
 
                     {/* Description */}
                     <div className="space-y-1.5">
-                        <label className="text-xs font-black uppercase tracking-wider text-zinc-300">
+                        <label
+                            htmlFor="guild-settings-description"
+                            className="text-xs font-black uppercase tracking-wider text-zinc-300"
+                        >
                             Lema / Descrição
                         </label>
                         <textarea
+                            id="guild-settings-description"
                             value={description}
                             onChange={(e) => setDescription(e.target.value)}
                             rows={2}
@@ -202,12 +214,20 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
 
                         {/* Modo de Quests */}
                         <div className="space-y-1.5">
-                            <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                            <span
+                                id="guild-settings-quest-mode-label"
+                                className="block text-xs font-bold uppercase tracking-wider text-zinc-400"
+                            >
                                 Modo de Jogo da Guilda
-                            </label>
-                            <div className="grid grid-cols-2 gap-2">
+                            </span>
+                            <div
+                                role="group"
+                                aria-labelledby="guild-settings-quest-mode-label"
+                                className="grid grid-cols-2 gap-2"
+                            >
                                 <button
                                     type="button"
+                                    aria-pressed={questMode === "ONLY_MAIN"}
                                     onClick={() => setQuestMode("ONLY_MAIN")}
                                     className={cn(
                                         "flex flex-col items-start p-2.5 rounded-xl border text-left transition-all",
@@ -220,13 +240,14 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                                         <Layers className="h-3.5 w-3.5 text-amber-400" />
                                         1 Quest por Vez
                                     </div>
-                                    <span className="text-[10px] text-zinc-500 mt-1">
+                                    <span className="text-xs text-zinc-400 mt-1">
                                         Foco total em 1 jogo (Apenas Main Quest)
                                     </span>
                                 </button>
 
                                 <button
                                     type="button"
+                                    aria-pressed={questMode === "MAIN_AND_SIDE"}
                                     onClick={() => setQuestMode("MAIN_AND_SIDE")}
                                     className={cn(
                                         "flex flex-col items-start p-2.5 rounded-xl border text-left transition-all",
@@ -239,7 +260,7 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                                         <Sparkles className="h-3.5 w-3.5 text-theme-primary" />
                                         Main + Side Quest
                                     </div>
-                                    <span className="text-[10px] text-zinc-500 mt-1">
+                                    <span className="text-xs text-zinc-400 mt-1">
                                         2 jogos em paralelo (Clássico)
                                     </span>
                                 </button>
@@ -249,7 +270,10 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                         {/* Cotas de Indicações */}
                         <div className="space-y-2 pt-1">
                             <div className="flex items-center justify-between">
-                                <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-300">
+                                <label
+                                    htmlFor="guild-settings-main-nominations"
+                                    className="text-xs font-bold uppercase tracking-wider text-zinc-300"
+                                >
                                     Indicações por Membro (Main Quest)
                                 </label>
                                 <span className="text-xs font-black text-amber-400 px-2 py-0.5 rounded-md bg-amber-400/10 border border-amber-400/20">
@@ -257,6 +281,8 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                                 </span>
                             </div>
                             <input
+                                id="guild-settings-main-nominations"
+                                aria-label="Indicações por Membro (Main Quest)"
                                 type="range"
                                 min={1}
                                 max={6}
@@ -270,7 +296,10 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                         {questMode === "MAIN_AND_SIDE" && (
                             <div className="space-y-2 pt-2 border-t border-white/5">
                                 <div className="flex items-center justify-between">
-                                    <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-300">
+                                    <label
+                                        htmlFor="guild-settings-side-nominations"
+                                        className="text-xs font-bold uppercase tracking-wider text-zinc-300"
+                                    >
                                         Indicações por Membro (Side Quest)
                                     </label>
                                     <span className="text-xs font-black text-[#bd0df2] px-2 py-0.5 rounded-md bg-[#bd0df2]/10 border border-[#bd0df2]/20">
@@ -278,6 +307,8 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                                     </span>
                                 </div>
                                 <input
+                                    id="guild-settings-side-nominations"
+                                    aria-label="Indicações por Membro (Side Quest)"
                                     type="range"
                                     min={1}
                                     max={6}

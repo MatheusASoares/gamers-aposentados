@@ -6,7 +6,7 @@ import {
     getUserPools,
     createUserPool,
     updateUserPool,
-} from "../src/app/api/pools/route";
+} from "../src/lib/pools-api";
 
 test.describe("Security & Multi-Tenancy: Pools API (Audit Items 2.2 & 2.3)", () => {
     const timestamp = Date.now();
@@ -185,7 +185,7 @@ test.describe("Security & Multi-Tenancy: Pools API (Audit Items 2.2 & 2.3)", () 
         test("Usuário da Guilda B consultando seu próprio pote por ID obtém sucesso", async () => {
             const res = await getUserPools(userBId, poolBId);
             expect(res.status).toBe(200);
-            expect((res.body as any).id).toBe(poolBId);
+            expect((res.body as { id: string }).id).toBe(poolBId);
         });
     });
 
@@ -198,7 +198,7 @@ test.describe("Security & Multi-Tenancy: Pools API (Audit Items 2.2 & 2.3)", () 
             });
 
             expect(res.status).toBe(201);
-            const createdPool = res.body as any;
+            const createdPool = res.body as { guild_id: string | null; type: string };
             expect(createdPool.guild_id).toBe(guildBId);
             expect(createdPool.type).toBe("SIDE_QUEST");
         });
@@ -239,7 +239,7 @@ test.describe("Security & Multi-Tenancy: Pools API (Audit Items 2.2 & 2.3)", () 
             });
 
             expect(res.status).toBe(200);
-            expect((res.body as any).month).toBe(12);
+            expect((res.body as { month: number | null }).month).toBe(12);
         });
     });
 });

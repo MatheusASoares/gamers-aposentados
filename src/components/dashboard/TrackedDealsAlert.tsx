@@ -6,7 +6,6 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { Trophy, ArrowRight, X, Sparkles } from "lucide-react";
 import { TrackedDealItem, TrackedDealsResponse } from "@/types/deals";
-import { cn } from "@/lib/utils";
 
 const LOCAL_STORAGE_TRACKED_KEY = "ga_tracked_deals";
 

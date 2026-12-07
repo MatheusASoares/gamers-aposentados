@@ -4,11 +4,9 @@ import {
   calculateGuildLevelFromXP,
   calculateGuildXPForNextLevel,
   getGuildScaleFactor,
-  MAX_GUILD_LEVEL,
 } from "../src/lib/guild-xp-engine";
 import {
   GUILD_REWARDS_CATALOG,
-  isGuildRewardUnlocked,
   getUnlockedGuildRewards,
 } from "../src/lib/constants/guild-rewards";
 

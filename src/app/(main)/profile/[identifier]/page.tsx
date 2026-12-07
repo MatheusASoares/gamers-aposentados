@@ -14,7 +14,6 @@ import { calculateLevelFromXP, getRankTierDetails } from "@/app/lib/xp-engine";
 import { resolveProgressQuestType } from "@/lib/quest-validation";
 import { REWARDS_CATALOG } from "@/lib/constants/rewards";
 import { BannerFxOverlay } from "@/components/profile/banner-fx-overlay";
-import { cn } from "@/lib/utils";
 
 interface ProfilePageProps {
     params: Promise<{ identifier: string }>;

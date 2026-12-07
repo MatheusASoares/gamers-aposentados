@@ -4,7 +4,6 @@ import React, { useState, useEffect, useCallback } from "react";
 import Image from "next/image";
 import {
     Sparkles,
-    RefreshCw,
     Flame,
     Radar,
     ThumbsUp,
@@ -167,8 +166,6 @@ export function DealOracleSection({
 
     // 1. Carregamento imediato do localStorage ou consulta inicial automática
     useEffect(() => {
-        let hasLocalData = false;
-
         try {
             const rawDismissed = localStorage.getItem(LOCAL_STORAGE_DISMISSED_KEY);
             if (rawDismissed) {
@@ -185,7 +182,6 @@ export function DealOracleSection({
                     setData(parsed);
                     setLastUpdated(parsed.generatedAt || null);
                     setPricesUpdatedAt(parsed.pricesUpdatedAt || null);
-                    hasLocalData = true;
                     if (parsed.onSale?.length === 0 && parsed.onRadar?.length > 0) {
                         setActiveTab("on_radar");
                     }

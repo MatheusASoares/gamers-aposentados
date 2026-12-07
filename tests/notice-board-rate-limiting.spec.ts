@@ -1,7 +1,5 @@
 import { test, expect } from "@playwright/test";
 import { prisma } from "../src/lib/prisma";
-import { generateManualNoticeBoardAction } from "../src/app/lib/notice-board-actions";
-import { dropQuest } from "../src/app/lib/quest-actions";
 
 test.describe("Notice Board Rate Limiting and Safety Guardrails", () => {
     let testMemberUser: { id: string; email: string | null };

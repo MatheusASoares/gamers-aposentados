@@ -7,8 +7,6 @@ import {
     Plus,
     Link2,
     Check,
-    Users,
-    Sparkles,
     Landmark,
     Crown,
     Swords,

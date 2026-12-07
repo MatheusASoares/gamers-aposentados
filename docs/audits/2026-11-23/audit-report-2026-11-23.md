@@ -315,15 +315,22 @@ Todos os itens pendentes de `docs/audits/2026-11-06/audit-report-2026.md` foram 
 
 ## 🧹 4. Qualidade de Código, Tipagem TypeScript & Acessibilidade
 
-### 4.1 Exports Não-Padrão em Arquivos `route.ts` do App Router
-* **Arquivos:**
-  - [`src/app/api/pools/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/pools/route.ts#L19) (`resolveUserActiveGuild`, `getUserPools`, `createUserPool`, `updateUserPool`)
-  - [`src/app/api/deals/favorites/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/deals/favorites/route.ts#L9-L19) (`SyncItemSchema`, `BatchSyncSchema`, `processFavoritesSync`)
-  - [`src/app/api/deals/owned/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/deals/owned/route.ts#L9-L19) (`SyncItemSchema`, `BatchSyncSchema`, `processOwnedSync`)
+### 4.1 [RESOLVIDO] Exports Não-Padrão em Arquivos `route.ts` do App Router
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-4-1-route-exports-compliance.spec.ts`)
+* **Solução Aplicada:**
+  - Extraídos `resolveUserActiveGuild`, `getUserPools`, `createUserPool` (tipado com `body: unknown`) e `updateUserPool` para [`src/lib/pools-api.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/pools-api.ts).
+  - Extraídos e unificados `SyncItemSchema`, `BatchSyncSchema`, `processFavoritesSync` e `processOwnedSync` para [`src/lib/deals-sync.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/deals-sync.ts).
+  - Mantidos exclusivamente os handlers HTTP (`GET`, `POST`, `PUT`, `DELETE`) em [`src/app/api/pools/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/pools/route.ts), [`src/app/api/deals/favorites/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/deals/favorites/route.ts) e [`src/app/api/deals/owned/route.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/deals/owned/route.ts), atualizando os imports das suítes dependentes.
 * **Severidade:** 🟠 **Alta (Risco de Falha em `next build`)**
-* **Descrição:** No Next.js App Router, arquivos `route.ts` devem exportar **exclusivamente** handlers HTTP (`GET`, `POST`, etc.) e constantes de segmento (`dynamic`, `maxDuration`, etc.). Mover schemas e lógica testável para `src/services/` ou `src/lib/` evita falhas no `next build` mantendo os testes unitários limpos.
+* **Descrição (Original):** No Next.js App Router, arquivos `route.ts` devem exportar **exclusivamente** handlers HTTP (`GET`, `POST`, etc.) e constantes de segmento (`dynamic`, `maxDuration`, etc.). Mover schemas e lógica testável para `src/services/` ou `src/lib/` evita falhas no `next build` mantendo os testes unitários limpos.
 
-### 4.2 Tipos `any`, Dependências de Hooks e 62 Warnings de ESLint
+### 4.2 [RESOLVIDO] Tipos `any`, Dependências de Hooks e 62 Warnings de ESLint
+* **Status:** ✅ **Resolvido no Ambiente Local e Validado via TypeScript + ESLint (`--max-warnings 0`)**
+* **Solução Aplicada:**
+  - Eliminados todos os `any` explícitos: `body: unknown` em [`pools-api.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/pools-api.ts), narrowing tipado de `progress.status` em [`ActiveQuestHero.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/dashboard/ActiveQuestHero.tsx) e [`SideQuestBar.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/dashboard/SideQuestBar.tsx), e tipagem explícita dos payloads em [`tests/deals-batch-payload-security.spec.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/tests/deals-batch-payload-security.spec.ts) e [`tests/pools-api-security.spec.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/tests/pools-api-security.spec.ts).
+  - Memoizada `reloadActiveQuests` com `useCallback` no `useEffect` de [`PersonalQuestHub.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/game/PersonalQuestHub.tsx) e anotados pontualmente os `setState` de sincronização de prop em `ActiveQuestHero.tsx` e `SideQuestBar.tsx`.
+  - Removidos todos os imports/variáveis não utilizados nos 20 componentes de `src/` e 3 specs em `tests/`, zerando os 63 warnings com `npx eslint src tests --max-warnings 0`.
+* **Detalhes (Original):**
 * **Explicit `any` em produção (4 ocorrências):**
   - [`src/app/api/pools/route.ts:86,135`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/api/pools/route.ts#L86) (`body: any`)
   - [`src/components/dashboard/ActiveQuestHero.tsx:193`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/dashboard/ActiveQuestHero.tsx#L193) (`status={progress.status as any}`)
@@ -332,12 +339,24 @@ Todos os itens pendentes de `docs/audits/2026-11-06/audit-report-2026.md` foram 
 * **Hook com dependência ausente:** [`src/components/game/PersonalQuestHub.tsx:94`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/game/PersonalQuestHub.tsx#L94) (`reloadActiveQuests`).
 * **Warnings acumulados:** 44 imports/variáveis não utilizados em componentes e testes (ex.: `HistoryClient.tsx`, `GuildRoster.tsx`, `SteamSaleCountdownCard.tsx`, `ActivePauseVotingBanner.tsx`, `PersonalQuestHub.tsx`).
 
-### 4.3 Código Morto e Dependências Duplicadas
+### 4.3 [RESOLVIDO] Código Morto e Dependências Duplicadas
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-4-3-dead-code-and-gemini-lazy.spec.ts`)
+* **Solução Aplicada:**
+  - Removido o SDK legado `@google/generative-ai` de [`package.json`](file:///c:/Users/mathe/Desktop/gamers-aposentados/package.json) e `package-lock.json`, mantendo apenas `@google/genai`.
+  - Refatorado [`src/lib/gemini.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/gemini.ts) para inicialização lazy via `getGeminiClient()` (sem `dotenv.config` nem throw no `import`) e atualizado [`src/services/notice-board-service.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/services/notice-board-service.ts).
+  - Ativado o "Bônus de Mofo (+20%)" real em [`src/app/lib/xp-engine.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/xp-engine.ts) e [`scripts/backfill-xp.ts`](file:///c:/Users/mathe/Desktop/gamers-aposentados/scripts/backfill-xp.ts) via `getFailedRollsCountByGameIds()`, contabilizando participações sem vitória em potes `CLOSED`.
+* **Detalhes (Original):**
 * **`package.json`:** Instala **ambos** `@google/genai` (`^1.46.0`) e o SDK legado depreciado `@google/generative-ai` (`^0.24.1`).
 * **[`src/lib/gemini.ts:5-9`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/lib/gemini.ts#L5-L9):** Executa `dotenv.config({ path: ".env.local" })` e lança exceção no `import` se `GEMINI_API_KEY` estiver ausente (deveria inicializar de forma lazy dentro de um getter `getGeminiClient()`).
 * **[`src/app/lib/xp-engine.ts:237,318`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/app/lib/xp-engine.ts#L237):** Passa `failedRollsCount: 0` fixo, tornando o "Bônus de Mofo (+20%)" código morto.
 
-### 4.4 Acessibilidade (WCAG) & Política Anti-Microtexto (`GEMINI.md` Tier 2)
+### 4.4 [RESOLVIDO] Acessibilidade (WCAG) & Política Anti-Microtexto (`GEMINI.md` Tier 2)
+* **Status:** ✅ **Resolvido no Ambiente Local e Coberto por Testes** (`tests/item-4-4-accessibility-and-typography.spec.ts`)
+* **Solução Aplicada:**
+  - [`GuildMascotCompanion.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/guild/GuildMascotCompanion.tsx): adicionados `role="button"`, `tabIndex={0}`, `onKeyDown` (`Enter`/`Space`), `aria-label` e anel de foco `focus-visible` ao mascote interativo.
+  - [`GuildSettingsModal.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/guild/GuildSettingsModal.tsx): associados `htmlFor`/`id` em todos os campos e sliders, adicionados `aria-label` nos sliders, `role="group"`/`aria-pressed` no seletor de modo e atualizado microtexto para `text-xs`.
+  - Substituídos `text-[9px]` e `text-[10px]` por `text-xs` em [`PersonalQuestHub.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/game/PersonalQuestHub.tsx), [`NoticeBoardMuralClient.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/contracts/NoticeBoardMuralClient.tsx) e [`settings-modal.tsx`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/auth/settings-modal.tsx).
+* **Detalhes (Original):**
 * **[`src/components/guild/GuildMascotCompanion.tsx:285`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/guild/GuildMascotCompanion.tsx#L285):** Mascote clicável é um `<div onClick>` sem `role="button"`, `tabIndex={0}`, `onKeyDown` e `aria-label`.
 * **[`src/components/guild/GuildSettingsModal.tsx:137-288`](file:///c:/Users/mathe/Desktop/gamers-aposentados/src/components/guild/GuildSettingsModal.tsx#L137-L288):** `<label>` sem `htmlFor` e inputs/sliders sem `id`/`aria-label`.
 * **Violações da Política Anti-Microtexto (mínimo `text-xs`):**

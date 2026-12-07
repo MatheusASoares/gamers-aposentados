@@ -56,7 +56,7 @@ interface GuildHeaderProps {
     currentUserId: string;
 }
 
-export function GuildHeader({ guild, stats, currentUserId }: GuildHeaderProps) {
+export function GuildHeader({ guild, stats }: GuildHeaderProps) {
     const router = useRouter();
     const isLeader = guild.myRole === "LEADER";
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -79,18 +79,6 @@ export function GuildHeader({ guild, stats, currentUserId }: GuildHeaderProps) {
     const emblemItem = guild.equippedEmblem
         ? GUILD_REWARDS_CATALOG.find((r) => r.type === "EMBLEM" && (r.name === guild.equippedEmblem || r.id === guild.equippedEmblem))
         : null;
-
-    const mascotItem = guild.equippedMascot
-        ? GUILD_REWARDS_CATALOG.find(
-            (r) =>
-                r.type === "MASCOT" &&
-                (r.name.toLowerCase() === guild.equippedMascot?.toLowerCase() ||
-                    r.assetUrl === guild.equippedMascot ||
-                    r.id === guild.equippedMascot ||
-                    guild.equippedMascot?.toLowerCase().includes(r.name.toLowerCase()) ||
-                    r.name.toLowerCase().includes(guild.equippedMascot?.toLowerCase() || ""))
-        )
-        : GUILD_REWARDS_CATALOG.find((r) => r.type === "MASCOT" && r.level <= Math.max(2, guild.level)) || GUILD_REWARDS_CATALOG.find((r) => r.type === "MASCOT") || null;
 
     const titleItem = guild.equippedTitle
         ? GUILD_REWARDS_CATALOG.find((r) => r.type === "TITLE" && (r.name === guild.equippedTitle || r.id === guild.equippedTitle))

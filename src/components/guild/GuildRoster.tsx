@@ -4,15 +4,11 @@ import { useState } from "react";
 import {
     Crown,
     Swords,
-    Shield,
-    Check,
-    X,
     MoreVertical,
     UserMinus,
     ArrowUpCircle,
     ArrowDownCircle,
     Loader2,
-    Sparkles,
 } from "lucide-react";
 import {
     toggleMemberActiveStatus,

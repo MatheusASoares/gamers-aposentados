@@ -11,7 +11,6 @@ import {
     Star,
     Camera,
     Award,
-    SlidersHorizontal,
     Gamepad2,
 } from "lucide-react";
 import { AppDropdown, type AppDropdownOption } from "@/components/ui/app-dropdown";

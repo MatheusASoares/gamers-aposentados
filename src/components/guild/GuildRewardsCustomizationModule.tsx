@@ -9,7 +9,6 @@ import {
   Image as ImageIcon,
   Check,
   Lock,
-  Sparkles,
   Swords,
   Crown,
   Gamepad2,
@@ -51,7 +50,6 @@ interface GuildRewardsCustomizationModuleProps {
 
 export function GuildRewardsCustomizationModule({
   guildLevel,
-  guildName,
   isLeader,
   equippedBanner,
   equippedEmblem,
