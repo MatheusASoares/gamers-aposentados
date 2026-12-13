@@ -81,6 +81,9 @@ model User {
   dismissedDeals       UserDismissedDeal[]
   ownedDeals           UserOwnedDeal[]
   oracleRecommendation UserOracleRecommendation?
+  savedBuilds             SavedBuild[]
+  sentBuildChallenges     BuildChallenge[]           @relation("SentBuildChallenges")
+  receivedBuildChallenges BuildChallenge[]           @relation("ReceivedBuildChallenges")
 
   xp_points       Int     @default(0)
   level           Int     @default(1)
@@ -385,6 +388,7 @@ model Guild {
   pools           Pool[]
   proposals       SpecialGameProposal[]
   contracts       CampaignContract[]
+  buildChallenges BuildChallenge[]
 
   @@map("guilds")
 }
@@ -465,4 +469,90 @@ model UserOwnedDeal {
   @@map("user_owned_deals")
 }
 
+// --- BUILDS LOTTERY (Grimório & Roleta de Contrato) ---
 
+enum SavedBuildStatus {
+  THEORYCRAFTING
+  PLAYING
+  COMPLETED
+  DROPPED
+}
+
+enum BuildChallengeStatus {
+  PENDING
+  ACCEPTED
+  COMPLETED
+  DECLINED
+}
+
+model SavedBuild {
+  id                  String           @id @default(uuid())
+  user_id             String
+  user                User             @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  game_id             String
+  patch_version       String
+  season_label        String
+  system_model        String
+
+  roll_snapshot       Json
+  is_chaos_mode       Boolean          @default(false)
+  character_name      String
+
+  custom_title        String
+  notes               String?          @db.Text
+  external_url        String?
+  status              SavedBuildStatus @default(THEORYCRAFTING)
+
+  share_code          String           @unique
+
+  source_challenge_id String?
+  source_challenge    BuildChallenge?  @relation("AcceptedChallengeBuilds", fields: [source_challenge_id], references: [id], onDelete: SetNull)
+
+  created_at          DateTime         @default(now())
+  updated_at          DateTime         @updatedAt
+
+  @@index([user_id, status])
+  @@index([user_id, game_id])
+  @@index([created_at])
+  @@map("saved_builds")
+}
+
+model BuildChallenge {
+  id              String               @id @default(uuid())
+
+  challenger_id   String
+  challenger      User                 @relation("SentBuildChallenges", fields: [challenger_id], references: [id], onDelete: Cascade)
+
+  recipient_id    String
+  recipient       User                 @relation("ReceivedBuildChallenges", fields: [recipient_id], references: [id], onDelete: Cascade)
+
+  guild_id        String?
+  guild           Guild?               @relation(fields: [guild_id], references: [id], onDelete: SetNull)
+
+  game_id         String
+  patch_version   String
+  season_label    String
+  system_model    String
+  roll_snapshot   Json
+  is_chaos_mode   Boolean              @default(false)
+  character_name  String
+  challenger_note String?              @db.Text
+
+  status          BuildChallengeStatus @default(PENDING)
+  share_code      String               @unique
+
+  accepted_at     DateTime?
+  completed_at    DateTime?
+  proof_note      String?              @db.Text
+
+  derived_builds  SavedBuild[]         @relation("AcceptedChallengeBuilds")
+
+  created_at      DateTime             @default(now())
+  updated_at      DateTime             @updatedAt
+
+  @@index([recipient_id, status])
+  @@index([challenger_id, status])
+  @@index([guild_id, created_at])
+  @@map("build_challenges")
+}

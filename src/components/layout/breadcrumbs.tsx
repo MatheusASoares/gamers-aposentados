@@ -9,8 +9,12 @@ import { resolveBreadcrumbLabel } from "./actions";
 // Basic regex to check if a string looks like a UUID
 const UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
+const SEGMENT_LABELS: Record<string, string> = {
+    "builds-lottery": "Builds Lottery",
+};
+
 function BreadcrumbLabel({ segment }: { segment: string }) {
-    const [label, setLabel] = useState<string>(segment);
+    const [label, setLabel] = useState<string>(SEGMENT_LABELS[segment] ?? segment);
     const [isLoading, setIsLoading] = useState(false);
 
     useEffect(() => {

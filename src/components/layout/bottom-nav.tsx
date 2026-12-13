@@ -15,6 +15,7 @@ import {
     Scale,
     X,
     Sparkles,
+    WandSparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -75,6 +76,14 @@ const MORE_ITEMS = [
         href: "/deals",
         icon: Scale,
         color: "text-emerald-400 border-emerald-500/30 bg-emerald-500/10",
+    },
+    {
+        label: "Builds Lottery",
+        sublabel: "Gerador anti-meta para Action RPGs",
+        href: "/builds-lottery",
+        icon: WandSparkles,
+        color: "text-purple-400 border-purple-500/30 bg-purple-500/10",
+        fullSpan: true,
     },
 ];
 
@@ -141,6 +150,7 @@ export function BottomNav() {
                                         onClick={() => setIsMoreOpen(false)}
                                         className={cn(
                                             "flex items-center gap-3.5 rounded-2xl border p-3.5 transition-all duration-200 active:scale-95",
+                                            "fullSpan" in item && item.fullSpan && "sm:col-span-2",
                                             active
                                                 ? "border-theme-primary bg-theme-primary/20 shadow-[0_0_20px_var(--theme-glow)] text-white font-bold"
                                                 : "border-white/10 bg-zinc-900/60 hover:bg-zinc-800/60 text-zinc-300"

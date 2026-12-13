@@ -12,6 +12,7 @@ import {
     Trophy,
     Scale,
     Shield,
+    WandSparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -133,6 +134,22 @@ export function Sidebar({ className }: SidebarProps) {
                             >
                                 <Dices className={cn("h-4.5 w-4.5 shrink-0 transition-colors", isActive("/randomizer") ? "text-theme-primary drop-shadow-[0_0_8px_var(--theme-glow)]" : "text-fuchsia-400")} />
                                 <span className="truncate">Randomizer</span>
+                            </Button>
+                        </Link>
+
+                        {/* 5b. Builds Lottery / ARPG Seed Generator */}
+                        <Link href="/builds-lottery" passHref>
+                            <Button
+                                variant="ghost"
+                                className={cn(
+                                    "h-11 w-full justify-start gap-3 rounded-xl px-3 text-[11px] font-bold tracking-wide uppercase transition-all duration-300 overflow-hidden",
+                                    isActive("/builds-lottery")
+                                        ? "border border-theme-primary bg-theme-primary/15 text-theme-primary theme-glow"
+                                        : "text-zinc-500 hover:bg-zinc-800/40 hover:pl-4 hover:text-zinc-300",
+                                )}
+                            >
+                                <WandSparkles className={cn("h-4.5 w-4.5 shrink-0 transition-colors", isActive("/builds-lottery") ? "text-theme-primary drop-shadow-[0_0_8px_var(--theme-glow)]" : "text-purple-400")} />
+                                <span className="truncate">Builds Lottery</span>
                             </Button>
                         </Link>
 

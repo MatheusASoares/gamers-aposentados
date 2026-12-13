@@ -16,6 +16,7 @@ export const authConfig = {
                 isAuthRoute ||
                 (isApiRoute && isAuthApiRoute) ||
                 isHomeRoute ||
+                nextUrl.pathname.startsWith("/builds-lottery") ||
                 nextUrl.pathname === "/site.webmanifest" ||
                 nextUrl.pathname === "/favicon.ico";
 

@@ -1,0 +1,104 @@
+"use client";
+
+import { AlertTriangle, Sparkles } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+import type { GameLotteryCatalog, SupportedGameId } from "@/types/builds-lottery";
+
+interface GameSelectorHeaderProps {
+    catalogs: GameLotteryCatalog[];
+    activeCatalog: GameLotteryCatalog;
+    onSelectGame: (gameId: SupportedGameId) => void;
+    disabled?: boolean;
+}
+
+export function GameSelectorHeader({
+    catalogs,
+    activeCatalog,
+    onSelectGame,
+    disabled = false,
+}: GameSelectorHeaderProps) {
+    const { patchMeta } = activeCatalog;
+
+    return (
+        <div className="space-y-4">
+            {/* Game Selector: Horizontal scrollable on mobile, 5-column row on desktop */}
+            <div
+                role="tablist"
+                aria-label="Selecionar Action RPG"
+                className="flex gap-2.5 overflow-x-auto pb-2 lg:grid lg:grid-cols-5 lg:overflow-visible lg:pb-0 snap-x snap-mandatory"
+            >
+                {catalogs.map((game) => {
+                    const isActive = game.gameId === activeCatalog.gameId;
+                    return (
+                        <button
+                            key={game.gameId}
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive}
+                            disabled={disabled}
+                            onClick={() => onSelectGame(game.gameId)}
+                            className={cn(
+                                "snap-start shrink-0 min-w-[185px] lg:min-w-0 flex flex-col items-start justify-between gap-1.5 rounded-xl border px-3.5 py-3 text-left transition-all duration-200 min-h-[44px]",
+                                isActive
+                                    ? "border-theme-primary bg-theme-primary/15 text-white shadow-[0_0_24px_var(--theme-glow)]"
+                                    : "border-white/10 bg-zinc-900/70 text-zinc-300 hover:border-white/25 hover:bg-zinc-800/70",
+                            )}
+                        >
+                            <div className="flex w-full items-center justify-between gap-2">
+                                <span className="text-sm sm:text-base font-bold tracking-tight truncate">
+                                    {game.shortTitle}
+                                </span>
+                                {isActive && (
+                                    <Sparkles className="h-4 w-4 shrink-0 text-theme-primary" />
+                                )}
+                            </div>
+                            <span className="text-xs font-bold text-zinc-400 truncate w-full">
+                                {game.patchMeta.patchVersion}
+                            </span>
+                        </button>
+                    );
+                })}
+            </div>
+
+            {/* Active Game Patch & Transition Banner */}
+            <div className="glass-card rounded-2xl p-4 sm:p-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <h2 className="font-heading text-lg sm:text-xl font-black text-white">
+                                {activeCatalog.title}
+                            </h2>
+                            <Badge className="border border-theme-primary/50 bg-theme-primary/20 px-2.5 py-1 text-xs font-bold text-white">
+                                {patchMeta.seasonLabel}
+                            </Badge>
+                            <Badge
+                                variant="outline"
+                                className="border-cyan-500/40 bg-cyan-950/30 px-2.5 py-1 text-xs font-bold text-cyan-300"
+                            >
+                                {patchMeta.updatedAtLabel}
+                            </Badge>
+                        </div>
+                        <p className="text-sm text-zinc-300">
+                            Semente anti-meta gerada com respeito estrito às regras de classe, maestria e skills equipáveis do patch vigente.
+                        </p>
+                    </div>
+                </div>
+
+                {patchMeta.transitionNotice && (
+                    <div className="mt-3 flex items-start gap-3 rounded-xl border border-amber-500/40 bg-amber-950/30 px-3.5 py-2.5 text-amber-200">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                        <div className="space-y-0.5">
+                            <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                                {patchMeta.transitionNotice.badgeText}
+                            </div>
+                            <p className="text-xs font-medium text-amber-100/90">
+                                {patchMeta.transitionNotice.description}
+                            </p>
+                        </div>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}

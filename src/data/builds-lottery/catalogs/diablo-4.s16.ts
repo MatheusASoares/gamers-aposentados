@@ -1,0 +1,213 @@
+import type { GameLotteryCatalog } from "@/types/builds-lottery";
+import { SHARED_CHAOS_MODIFIERS } from "../shared-chaos-modifiers";
+
+export const DIABLO_4_CATALOG: GameLotteryCatalog = {
+    gameId: "diablo-4",
+    title: "Diablo IV",
+    shortTitle: "Diablo IV",
+    systemModel: "class-to-skill",
+    patchMeta: {
+        patchVersion: "3.3.0-S16",
+        seasonLabel: "Season 16 • Season of Tyrael's Gambit",
+        updatedAtLabel: "Atualizado em Dez/2026",
+    },
+    plannerLinks: [
+        {
+            label: "Maxroll D4 Planner",
+            domain: "maxroll.gg",
+            urlTemplate: "https://maxroll.gg/d4/planner/",
+        },
+        {
+            label: "D4Builds",
+            domain: "d4builds.gg",
+            urlTemplate: "https://d4builds.gg/",
+        },
+    ],
+    slots: [
+        {
+            slotKey: "class",
+            label: "Classe",
+            slotRole: "primaryClass",
+            dependsOnSlots: [],
+            filterableInExclusions: true,
+        },
+        {
+            slotKey: "mainSkill",
+            label: "Active Skill Principal",
+            slotRole: "mainSkill",
+            dependsOnSlots: ["class"],
+            filterableInExclusions: true,
+        },
+    ],
+    nodesBySlot: {
+        class: [
+            {
+                id: "d4-barbarian",
+                name: "Barbarian",
+                slotRole: "primaryClass",
+                description: "Mestre do Arsenal e fúria implacável em combate corpo a corpo.",
+                tags: ["melee", "physical", "fury"],
+                themeColor: "#ef4444",
+                isOffensiveBuildDefining: true,
+                isActionEquipable: true,
+            },
+            {
+                id: "d4-druid",
+                name: "Druid",
+                slotRole: "primaryClass",
+                description: "Metamorfo primordial entre tempestades, terra, lobo e urso.",
+                tags: ["nature", "shapeshift", "storm"],
+                themeColor: "#22c55e",
+                isOffensiveBuildDefining: true,
+                isActionEquipable: true,
+            },
+            {
+                id: "d4-necromancer",
+                name: "Necromancer",
+                slotRole: "primaryClass",
+                description: "Comandante de ossos, sangue, sombras e legiões reanimadas.",
+                tags: ["shadow", "blood", "minion"],
+                themeColor: "#14b8a6",
+                isOffensiveBuildDefining: true,
+                isActionEquipable: true,
+            },
+            {
+                id: "d4-rogue",
+                name: "Rogue",
+                slotRole: "primaryClass",
+                description: "Assassina ágil combinando lâminas, arcos, veneno e armadilhas.",
+                tags: ["agile", "trap", "marksman"],
+                themeColor: "#f59e0b",
+                isOffensiveBuildDefining: true,
+                isActionEquipable: true,
+            },
+            {
+                id: "d4-sorcerer",
+                name: "Sorcerer",
+                slotRole: "primaryClass",
+                description: "Canalizador arcano dos elementos fogo, gelo e relâmpago.",
+                tags: ["elemental", "spell", "ranged"],
+                themeColor: "#38bdf8",
+                isOffensiveBuildDefining: true,
+                isActionEquipable: true,
+            },
+            {
+                id: "d4-spiritborn",
+                name: "Spiritborn",
+                slotRole: "primaryClass",
+                description: "Guardião de Nahantu canalizando Jaguar, Águia, Gorila e Centopeia.",
+                tags: ["spirit", "martial", "poison"],
+                themeColor: "#10b981",
+                isOffensiveBuildDefining: true,
+                isActionEquipable: true,
+            },
+            {
+                id: "d4-paladin",
+                name: "Paladin",
+                slotRole: "primaryClass",
+                description: "Cruzado sagrado de martelos abençoados, escudos e aura radiante.",
+                tags: ["holy", "shield", "melee"],
+                themeColor: "#fbbf24",
+                isOffensiveBuildDefining: true,
+                isActionEquipable: true,
+            },
+            {
+                id: "d4-warlock",
+                name: "Warlock",
+                slotRole: "primaryClass",
+                description: "Ocultista profano de pactos demoníacos, fogo vil e entropia.",
+                tags: ["occult", "chaos", "dot"],
+                themeColor: "#bd0df2",
+                isOffensiveBuildDefining: true,
+                isActionEquipable: true,
+            },
+        ],
+        mainSkill: [
+            // Barbarian
+            { id: "d4-skill-whirlwind", name: "Whirlwind", slotRole: "mainSkill", parentIds: ["d4-barbarian"], tags: ["melee", "channel", "physical"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-hota", name: "Hammer of the Ancients", slotRole: "mainSkill", parentIds: ["d4-barbarian"], tags: ["melee", "slam", "physical"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-upheaval", name: "Upheaval", slotRole: "mainSkill", parentIds: ["d4-barbarian"], tags: ["melee", "fire", "aoe"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-rend", name: "Rend", slotRole: "mainSkill", parentIds: ["d4-barbarian"], tags: ["melee", "bleed", "dot"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-mighty-throw", name: "Mighty Throw", slotRole: "mainSkill", parentIds: ["d4-barbarian"], tags: ["weapon-mastery", "ranged", "physical"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-rallying-cry", name: "Rallying Cry", slotRole: "mainSkill", parentIds: ["d4-barbarian"], tags: ["shout", "utility", "defensive"], isOffensiveBuildDefining: false, isActionEquipable: true },
+
+            // Druid
+            { id: "d4-skill-pulverize", name: "Pulverize", slotRole: "mainSkill", parentIds: ["d4-druid"], tags: ["werebear", "earth", "slam"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-tornado", name: "Tornado", slotRole: "mainSkill", parentIds: ["d4-druid"], tags: ["storm", "spell", "ranged"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-lightning-storm", name: "Lightning Storm", slotRole: "mainSkill", parentIds: ["d4-druid"], tags: ["storm", "lightning", "channel"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-shred", name: "Shred", slotRole: "mainSkill", parentIds: ["d4-druid"], tags: ["werewolf", "melee", "poison"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-landslide", name: "Landslide", slotRole: "mainSkill", parentIds: ["d4-druid"], tags: ["earth", "spell", "physical"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-earthen-bulwark", name: "Earthen Bulwark", slotRole: "mainSkill", parentIds: ["d4-druid"], tags: ["defensive", "barrier"], isOffensiveBuildDefining: false, isActionEquipable: true },
+
+            // Necromancer
+            { id: "d4-skill-bone-spear", name: "Bone Spear", slotRole: "mainSkill", parentIds: ["d4-necromancer"], tags: ["bone", "ranged", "crit"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-blood-surge", name: "Blood Surge", slotRole: "mainSkill", parentIds: ["d4-necromancer"], tags: ["blood", "overpower", "aoe"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-blight", name: "Blight", slotRole: "mainSkill", parentIds: ["d4-necromancer"], tags: ["shadow", "dot", "ranged"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-sever", name: "Sever", slotRole: "mainSkill", parentIds: ["d4-necromancer"], tags: ["shadow", "projectile", "crit"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-blood-lance", name: "Blood Lance", slotRole: "mainSkill", parentIds: ["d4-necromancer"], tags: ["blood", "ranged", "overpower"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-decrepify", name: "Decrepify", slotRole: "mainSkill", parentIds: ["d4-necromancer"], tags: ["curse", "utility"], isOffensiveBuildDefining: false, isActionEquipable: true },
+
+            // Rogue
+            { id: "d4-skill-twisting-blades", name: "Twisting Blades", slotRole: "mainSkill", parentIds: ["d4-rogue"], tags: ["cutthroat", "melee", "agile"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-rapid-fire", name: "Rapid Fire", slotRole: "mainSkill", parentIds: ["d4-rogue"], tags: ["marksman", "bow", "single-target"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-barrage", name: "Barrage", slotRole: "mainSkill", parentIds: ["d4-rogue"], tags: ["marksman", "bow", "aoe"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-dance-of-knives", name: "Dance of Knives", slotRole: "mainSkill", parentIds: ["d4-rogue"], tags: ["cutthroat", "channel", "agile"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-flurry", name: "Flurry", slotRole: "mainSkill", parentIds: ["d4-rogue"], tags: ["cutthroat", "melee", "aoe"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-dash", name: "Dash", slotRole: "mainSkill", parentIds: ["d4-rogue"], tags: ["mobility", "utility"], isOffensiveBuildDefining: false, isActionEquipable: true },
+
+            // Sorcerer
+            { id: "d4-skill-ball-lightning", name: "Ball Lightning", slotRole: "mainSkill", parentIds: ["d4-sorcerer"], tags: ["lightning", "orbit", "spell"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-fireball", name: "Fireball", slotRole: "mainSkill", parentIds: ["d4-sorcerer"], tags: ["fire", "projectile", "aoe"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-frozen-orb", name: "Frozen Orb", slotRole: "mainSkill", parentIds: ["d4-sorcerer"], tags: ["ice", "projectile", "chill"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-incinerate", name: "Incinerate", slotRole: "mainSkill", parentIds: ["d4-sorcerer"], tags: ["fire", "channel", "dot"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-chain-lightning", name: "Chain Lightning", slotRole: "mainSkill", parentIds: ["d4-sorcerer"], tags: ["lightning", "ranged", "spell"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-teleport", name: "Teleport", slotRole: "mainSkill", parentIds: ["d4-sorcerer"], tags: ["mobility", "defensive"], isOffensiveBuildDefining: false, isActionEquipable: true },
+
+            // Spiritborn
+            { id: "d4-skill-quill-volley", name: "Quill Volley", slotRole: "mainSkill", parentIds: ["d4-spiritborn"], tags: ["eagle", "lightning", "projectile"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-crushing-hand", name: "Crushing Hand", slotRole: "mainSkill", parentIds: ["d4-spiritborn"], tags: ["gorilla", "melee", "barrier"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-touch-of-death", name: "Touch of Death", slotRole: "mainSkill", parentIds: ["d4-spiritborn"], tags: ["centipede", "poison", "dot"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-rake", name: "Rake", slotRole: "mainSkill", parentIds: ["d4-spiritborn"], tags: ["jaguar", "fire", "melee"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-stinger", name: "Stinger", slotRole: "mainSkill", parentIds: ["d4-spiritborn"], tags: ["centipede", "poison", "aoe"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-armored-hide", name: "Armored Hide", slotRole: "mainSkill", parentIds: ["d4-spiritborn"], tags: ["defensive", "gorilla"], isOffensiveBuildDefining: false, isActionEquipable: true },
+
+            // Paladin
+            { id: "d4-skill-blessed-hammer", name: "Blessed Hammer", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["holy", "orbit", "spell"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-fist-of-heavens", name: "Fist of the Heavens", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["holy", "lightning", "ranged"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-shield-bash", name: "Shield Bash", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["shield", "melee", "physical"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-zeal", name: "Zeal", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["melee", "holy", "frenzy"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-heavenly-nova", name: "Heavenly Nova", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["holy", "aoe", "fire"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-aegis-sanctuary", name: "Aegis Sanctuary", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["defensive", "utility"], isOffensiveBuildDefining: false, isActionEquipable: true },
+
+            // Warlock
+            { id: "d4-skill-hellfire-bolt", name: "Hellfire Barrage", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["fire", "chaos", "projectile"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-soul-rend", name: "Soul Rend", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["shadow", "dot", "channel"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-abyssal-rift", name: "Abyssal Rift", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["occult", "aoe", "chaos"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-demon-pact", name: "Summon Pit Fiend", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["minion", "fire", "occult"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-entropy-nova", name: "Entropy Nova", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["shadow", "aoe", "dot"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-demonic-ward", name: "Demonic Ward", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["curse", "defensive"], isOffensiveBuildDefining: false, isActionEquipable: true },
+        ],
+    },
+    nameGeneratorPool: {
+        prefixesByTag: {
+            fire: ["Cinzento", "Abrasador", "Ígneo", "Vulcânico"],
+            shadow: ["Sombrio", "Nefasto", "Crepuscular", "Funesto"],
+            holy: ["Sagrado", "Radiante", "Templário", "Áureo"],
+            poison: ["Pútrido", "Peçonhento", "Venenoso", "Praguejado"],
+            lightning: ["Fulgurante", "Tempestuoso", "Voltaico", "Trovejante"],
+            default: ["Renegado", "Implacável", "Errante", "Aposentado"],
+        },
+        cores: ["Kaelen", "Vexis", "Thorn", "Morgath", "Seraph", "Draven", "Lyra", "Zarek"],
+        titlesByArchetype: {
+            "d4-barbarian": ["da Fúria", "Quebra-Crânios", "do Arsenal"],
+            "d4-druid": ["da Tempestade", "Pele-de-Fera", "do Bosque"],
+            "d4-necromancer": ["dos Ossos", "da Peste", "Pálido"],
+            "d4-rogue": ["das Sombras", "Furtivo", "da Emboscada"],
+            "d4-sorcerer": ["do Éter", "Arcanista", "Elemental"],
+            "d4-spiritborn": ["de Nahantu", "dos Espíritos", "Selvagem"],
+            "d4-paladin": ["da Cruzada", "do Bastião", "da Luz"],
+            "d4-warlock": ["do Abismo", "Pactuado", "da Entropia"],
+        },
+    },
+    chaosModifiers: SHARED_CHAOS_MODIFIERS,
+};
