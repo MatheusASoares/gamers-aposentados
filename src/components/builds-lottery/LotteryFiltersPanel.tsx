@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import type { GameLotteryCatalog, LotteryFilterState } from "@/types/builds-lottery";
 
 interface LotteryFiltersPanelProps {
+    lockedIds: Set<string>;
     catalog: GameLotteryCatalog;
     filters: LotteryFilterState;
     isOpen: boolean;
@@ -15,6 +16,7 @@ interface LotteryFiltersPanelProps {
 }
 
 export function LotteryFiltersPanel({
+    lockedIds,
     catalog,
     filters,
     isOpen,
@@ -159,14 +161,16 @@ export function LotteryFiltersPanel({
                                                     key={node.id}
                                                     type="button"
                                                     onClick={() => toggleNodeExclusion(node.id)}
+                                                    disabled={lockedIds.has(node.id)}
+                                                    aria-pressed={isExcluded}
                                                     className={cn(
-                                                        "rounded-lg border px-3 py-1.5 text-xs font-bold transition-all",
+                                                        "min-h-[44px] rounded-lg border px-3 py-1.5 text-xs font-bold transition-all disabled:opacity-70",
                                                         isExcluded
                                                             ? "border-red-500/40 bg-red-950/40 text-red-300 line-through opacity-75"
                                                             : "border-white/15 bg-zinc-900/85 text-zinc-200 hover:border-cyan-400/50",
                                                     )}
                                                 >
-                                                    {node.name}
+                                                    {node.name}{lockedIds.has(node.id) && " (travado)"}
                                                 </button>
                                             );
                                         })}

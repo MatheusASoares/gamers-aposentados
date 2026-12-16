@@ -1,7 +1,7 @@
 # 🧩 Manifesto de Módulos & Guia de Auditoria Modular
 
 > **Documento de Arquitetura Lógica & Governança de Audits**  
-> **Versão:** 1.0  
+> **Versão:** 1.1  
 > **Estratégia:** Modularização lógica (sem movimentação física de pastas em `src/`), desenhada para permitir **auditorias completas módulo a módulo** com consumo mínimo de contexto e tokens.  
 > **Referência Funcional:** [MAPA_FUNCIONAL.md](file:///c:/Users/mathe/Desktop/gamers-aposentados/docs/product/MAPA_FUNCIONAL.md)
 
@@ -10,7 +10,7 @@
 ## 🎯 Por que este Manifesto existe?
 
 Auditar o repositório inteiro em uma única conversa esgota o limite de tokens antes de aprofundar em regras de negócio, queries Prisma, segurança e UX.  
-Este documento particiona o sistema em **9 módulos lógicos (`M0` a `M8`)** com fronteiras explícitas. Para auditar qualquer módulo, basta ler **exclusivamente** os arquivos listados na seção daquele módulo e os respectivos modelos do [`prisma/schema.prisma`](file:///c:/Users/mathe/Desktop/gamers-aposentados/prisma/schema.prisma).
+Este documento particiona o sistema em **10 módulos lógicos (`M0` a `M9`)** com fronteiras explícitas. Para auditar qualquer módulo, basta ler **exclusivamente** os arquivos listados na seção daquele módulo e os respectivos modelos do [`prisma/schema.prisma`](file:///c:/Users/mathe/Desktop/gamers-aposentados/prisma/schema.prisma).
 
 ---
 
@@ -34,8 +34,9 @@ Convenção de relatório de saída: `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}.m
 | **M6** | Reviews & Histórico de Quests | — | `Pendente` | — |
 | **M7** | Perfil, Gamificação Individual, Wardrobe & Hall of Fame | — | `Pendente` | — |
 | **M8** | Deals Tracker, Comparador Steam & Deal Oracle | — | `Pendente` | — |
+| **M9** | Builds Lottery (Roleta Anti-Meta, Grimório, Contratos & Sync IA) | 2026-12-16 | `2ª auditoria concluída · Gemini pendente (429)` | [Reauditoria](2026-12-16/audit-M9-builds-lottery-revisao-2.md) · [P0–P3](2026-12-16/audit-M9-builds-lottery.md) · [Plano](2026-12-16/audit-M9-builds-lottery-prompt-e-plano.md) · [PDF do plano](2026-12-16/audit-M9-builds-lottery-prompt-e-plano.pdf) |
 
-> 💡 **Ordem recomendada de execução:** `M1` → `M2` → `M3` → `M4` → `M8` → `M6` → `M7` → `M5` → `M0` (priorizando superfícies críticas de segurança, concorrência, multi-tenancy e APIs externas/IA).
+> 💡 **Ordem recomendada de execução:** `M1` → `M2` → `M3` → `M4` → `M9` → `M8` → `M6` → `M7` → `M5` → `M0` (priorizando superfícies críticas de segurança, concorrência, multi-tenancy, acesso híbrido público e APIs externas/IA).
 
 ---
 
@@ -52,6 +53,7 @@ flowchart TD
     M6["M6: Reviews & Histórico"]
     M7["M7: Perfil, XP & Wardrobe"]
     M8["M8: Deals Tracker & Deal Oracle"]
+    M9["M9: Builds Lottery (ARPGs & Sync IA)"]
 
     M0 --> M1
     M0 --> M2
@@ -61,14 +63,17 @@ flowchart TD
     M0 --> M6
     M0 --> M7
     M0 --> M8
+    M0 --> M9
 
     M1 --> M2
     M1 --> M3
     M1 --> M7
+    M1 --> M9
     M2 --> M3
     M2 --> M4
     M2 --> M5
     M2 --> M6
+    M2 --> M9
     M3 --> M4
     M3 --> M5
     M3 --> M6
@@ -278,26 +283,58 @@ flowchart TD
 
 ---
 
+### M9 — Builds Lottery (Roleta Anti-Meta, Grimório, Contratos & Sync IA)
+* **Escopo Funcional:** Gerador interativo anti-meta de sementes de builds para 5 Action RPGs (*Diablo IV, Path of Exile 2, Last Epoch, Titan Quest 2, No Rest for the Wicked*) com versionamento temporal por patch, Smart Locks hierárquicos, Modo Caos, gerador de nome temático, histórico volátil em `localStorage`, **Grimório Pessoal** (`SavedBuild`), **Roleta de Contrato** entre membros (`BuildChallenge`), exportação de Card PNG/Markdown e sincronização econômica de estado atual por jogo via IA.
+* **Arquivos do Módulo:**
+  * **Rotas:** `src/app/(main)/builds-lottery/page.tsx`
+  * **Actions & Services:** `src/app/lib/builds-lottery-actions.ts`, `src/services/builds-lottery-sync-service.ts`
+  * **Engine, Smart Locks & Utils (`src/lib/builds-lottery/*`):** `engine.ts`, `smart-locks.ts`, `validators.ts`, `name-generator.ts`, `session-history.ts`, `share-card.ts`, `share-seed.ts`
+  * **Catálogos (`src/data/builds-lottery/*`):** `registry.ts`, `shared-chaos-modifiers.ts`, `catalogs/diablo-4.s16.ts`, `catalogs/poe-2.v1_0.ts`, `catalogs/last-epoch.s5.ts`, `catalogs/titan-quest-2.v1_0.ts`, `catalogs/nrftw.dez2026-attributes.ts`
+  * **Componentes (`src/components/builds-lottery/*`):** `BuildsLotteryClient.tsx`, `GameSelectorHeader.tsx`, `LotteryConduitBoard.tsx`, `LotterySlotCard.tsx`, `ChaosModifierSlot.tsx`, `CharacterNameplate.tsx`, `LotteryFiltersPanel.tsx`, `SessionHistoryDrawer.tsx`, `PersonalGrimoireTab.tsx`, `SaveToGrimoireModal.tsx`, `MemberChallengesTab.tsx`, `ShareBuildCardModal.tsx`
+  * **Tipos & Scripts:** `src/types/builds-lottery.ts`, `src/scripts/verify-builds-lottery.ts`
+* **Modelos & Enums Prisma:** `SavedBuild`, `BuildChallenge`, `SavedBuildStatus`, `BuildChallengeStatus`, `LotteryCatalogOverride` para cache compartilhado por `game_id`.
+* **Testes / Verificações Relacionadas:**
+  * `npx tsx src/scripts/verify-builds-lottery.ts`
+  * `npx tsx src/scripts/verify-builds-lottery-sync.ts`
+* **Fronteiras:** Consome infraestrutura/UI/Gemini de M0, acesso híbrido público (`/builds-lottery` liberado em `src/auth.config.ts`) e `LoginModal` de M1, e contexto de membros da guilda ativa (`getActiveGuild`) de M2. **`[BY DESIGN]` Totalmente isolado de M7 (`xp-engine.ts`) e `guild-xp-engine.ts` — não concede nem altera XP.**
+* **Checklist de Riscos Específicos:**
+  * **Fidelidade Factual dos Catálogos:** garantir zero contaminação de jogos anteriores da mesma franquia (ex: classes/ascendancies de PoE 1 no PoE 2 ou maestrias de TQ 1 no TQ 2) e ausência de travas de contagem fixa no Zod que impeçam patches reais.
+  * **Imparcialidade & Integridade da Engine:** evitar truncamento viciado (`maxCap`), garantir que `rerollSingleSlot` preserve slots independentes/nome e que Smart Locks respeitem relações `1:1` vs `N:M` sem conflito silencioso com filtros de exclusão.
+  * **Imutabilidade Histórica:** `SavedBuild` e `BuildChallenge` devem renderizar sempre a partir de `roll_snapshot` mesmo quando o `systemModel` de um jogo mudar (ex: *No Rest for the Wicked* migrando para 24 classes).
+  * **Economia de IA & Concorrência (Sync por Jogo):** escopo estrito ao `activeGameId` selecionado, cache compartilhado no PostgreSQL com cooldown global (24h+), lock anti-clique duplo e validação Zod obrigatória antes de sobrescrever o catálogo.
+  * **Segurança de Acesso Híbrido:** `?share=CODE` deve expor apenas campos públicos da semente (nunca e-mail ou dados privados), mantendo mutações de Grimório/Contratos/Sync protegidas por `auth()`.
+
+---
+
 ## 🛡️ Protocolo de Auditoria Módulo a Módulo
 
-### Os 5 Pilares Obrigatórios de Toda Auditoria
-1. **Segurança (OWASP 2025 & Multi-Tenancy):** autenticação, autorização, RBAC, isolamento de `guild_id`/`user_id`, validação/sanitização de inputs, proteção de rotas/APIs e segredos.
-2. **Regras de Negócio, Integridade de Dados & Concorrência:** invariantes do domínio, locks pessimistas, transações atômicas, prevenção de TOCTOU e consistência de estados no Prisma.
-3. **Performance, Queries Prisma & Memory Leaks:** N+1, índices faltantes, payloads grandes, caches em memória sem TTL, listeners/timers/Web Audio não limpos.
+### Tipos de Auditoria Suportados (Quando Usar Cada Formato)
+
+| Tipo | Nome | Saída Padrão | Quando Usar |
+| :---: | :--- | :--- | :--- |
+| **Tipo A** | **Auditoria Diagnóstica Pura** | `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}.md` | Primeira varredura de módulos estáveis (`M1`, `M2`, `M5`, `M6`, `M7`, `M0`), levantando achados por severidade sem editar código. |
+| **Tipo B** | **Auditoria Pré-Refatoração + Prompt de Handoff + PDF** | `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}-prompt-e-plano.md` + `.pdf` | Módulos com bugs já observados em uso real ou que combinam correções estruturais + nova feature (ex: `M9`, ou evoluções complexas de `M3`, `M4`, `M8`), entregando: **(1)** Prompt Copy-Paste de escopo fechado para novo chat, **(2)** Pré-diagnóstico linha-a-linha, **(3)** Arquitetura da correção/feature, **(4)** Ordem de execução `P0 → P3` com gates por fase e **(5)** PDF formatado para leitura. |
+
+### Os 5 Pilares Obrigatórios (+ Pilar 6 Condicional para Módulos com IA)
+1. **Segurança (OWASP 2025 & Multi-Tenancy):** autenticação, autorização, RBAC, isolamento de `guild_id`/`user_id`, validação/sanitização de inputs, proteção de rotas/APIs (incluindo rotas híbridas públicas como `?share=CODE`) e segredos.
+2. **Regras de Negócio, Integridade de Dados & Concorrência:** invariantes do domínio, locks pessimistas, transações atômicas, prevenção de TOCTOU, imparcialidade de sorteios/engines e consistência de estados no Prisma.
+3. **Performance, Queries Prisma & Memory Leaks:** N+1, índices faltantes, payloads grandes, caches em memória sem TTL, listeners/timers/Web Audio não limpos (ex: `setInterval` de roletas sem cleanup).
 4. **UX/UI, Acessibilidade & Regras do `GEMINI.md`:** Dual-Paradigm (Desktop `lg` 4x1 vs Mobile tátil), política anti-microtexto (mínimo `text-xs` em badges, `text-sm sm:text-base` em títulos/métricas), acessibilidade e respeito à exceção oficial da marca (`#bd0df2` Cyberpunk Neon).
-5. **Clean Code, Tipagem TypeScript & Cobertura de Testes:** duplicação de lógica, `any` implícito/explícito, tratamento de erros silencioso e lacunas nos specs do módulo.
+5. **Clean Code, Tipagem TypeScript & Cobertura de Testes:** duplicação de lógica, `any` implícito/explícito, tratamento de erros silencioso e lacunas nos specs/scripts de verificação do módulo.
+6. ***(Condicional — Módulos `M4`, `M8` e `M9`)* Governança de IA & Fidelidade Factual:** escopo estrito por item/jogo selecionado (nunca varrer listas inteiras à toa), cache compartilhado em banco com cooldown/circuit-breaker contra gasto duplicado, validação Zod antes de persistir saídas de LLM e checagem anti-alucinação de dados reais de jogos.
 
 ### Regras de Economia de Tokens (Token Budget)
 - **1 módulo por conversa nova:** nunca auditar 2+ módulos no mesmo contexto se o módulo for médio/grande.
 - **Leitura estrita por escopo:** ler apenas os arquivos listados no módulo alvo + o trecho relevante de `prisma/schema.prisma`. Não varrer `src/` inteiro.
-- **Respeitar itens `[BY DESIGN]`:** não gastar tokens nem reportar falsos positivos sobre a paleta `#bd0df2` (exceção oficial em `GEMINI.md`) ou `ORDER BY RANDOM()` no Dashboard.
-- **Validação focada:** rodar `npx tsc --noEmit` e apenas os arquivos `.spec.ts` listados no módulo.
-- **Persistência:** salvar o relatório em `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}.md` (criando a pasta da data do audit) e atualizar a tabela **Tracker de Auditorias** neste arquivo.
+- **Respeitar itens `[BY DESIGN]`:** não gastar tokens nem reportar falsos positivos sobre a paleta `#bd0df2` (exceção oficial em `GEMINI.md`), `ORDER BY RANDOM()` no Dashboard (`M5`), ou ausência de XP no `Builds Lottery` (`M9`).
+- **Validação focada:** rodar `npx tsc --noEmit` e apenas os arquivos `.spec.ts` / scripts listados no módulo.
+- **Persistência:** salvar o relatório em `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}.md` (ou `-prompt-e-plano.md` + `.pdf` no Tipo B) e atualizar a tabela **Tracker de Auditorias** neste arquivo.
 
 ---
 
-## 📋 Template de Prompt para Iniciar um Audit Modular
+## 📋 Templates de Prompt para Iniciar um Audit Modular
 
+### Template Tipo A — Auditoria Diagnóstica Pura
 Copie e cole em uma **nova conversa**, substituindo `[M3]` pelo módulo desejado e `YYYY-MM-DD` pela data atual:
 
 ```markdown
@@ -305,8 +342,21 @@ Quero fazer uma **auditoria completa do módulo [M3]** seguindo estritamente o p
 
 Regras da sessão:
 1. Leia apenas @docs/audits/MODULOS_E_AUDITORIA.md (seção do módulo [M3]), os arquivos listados nele e os respectivos modelos em @prisma/schema.prisma. Não faça varredura global do repositório.
-2. Audite os 5 pilares obrigatórios (Segurança, Regras de Negócio/Concorrência, Performance/Queries, UX/UI conforme GEMINI.md, Clean Code/Testes).
-3. Respeite os itens [BY DESIGN] (exceção Cyberpunk Neon #bd0df2 e ORDER BY RANDOM() no Dashboard).
+2. Audite os 5 pilares obrigatórios (e o Pilar 6 se o módulo for M4, M8 ou M9).
+3. Respeite os itens [BY DESIGN] (exceção Cyberpunk Neon #bd0df2, ORDER BY RANDOM() no Dashboard e ausência de XP no Builds Lottery).
 4. Execute `npx tsc --noEmit` e apenas os testes listados para o módulo [M3].
 5. Gere o relatório estruturado em `docs/audits/YYYY-MM-DD/` (ex.: `audit-M3-randomizer.md`) com severidades (Crítico, Alto, Médio, Baixo) e plano de correção objetivo, sem editar código ainda.
+```
+
+### Template Tipo B — Auditoria Pré-Refatoração + Prompt de Handoff + PDF
+Use quando já existirem bugs visíveis ou novas melhorias planejadas para executar em outro chat:
+
+```markdown
+Quero gerar um **dossiê de auditoria pré-refatoração (Tipo B)** do módulo [M9] seguindo @docs/audits/MODULOS_E_AUDITORIA.md.
+
+Regras da sessão:
+1. Leia apenas os arquivos listados na seção [M9] de @docs/audits/MODULOS_E_AUDITORIA.md e os modelos relacionados em @prisma/schema.prisma.
+2. Faça o pré-diagnóstico real linha-a-linha (Frontend, Lógica/Engine, Dados/IA, Segurança e UX), incorporando estes bugs/requisitos já conhecidos: [LISTAR BUGS E MELHORIAS].
+3. Estruture o documento em `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}-prompt-e-plano.md` contendo: (a) Prompt Copy-Paste de escopo fechado para o chat de execução, (b) Pré-diagnóstico por severidade, (c) Arquitetura das novas features/correções, e (d) Ordem de execução sequencial (P0 → P3) com gates de verificação.
+4. Gere também a versão `.pdf` formatada na mesma pasta para leitura e atualize o Tracker em @docs/audits/MODULOS_E_AUDITORIA.md.
 ```

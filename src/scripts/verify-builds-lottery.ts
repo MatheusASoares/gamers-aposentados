@@ -1,15 +1,99 @@
 import assert from "node:assert/strict";
+import { decodeBuildSeed, encodeBuildSeed } from "@/lib/builds-lottery/share-seed";
 import { GAME_CATALOG_LIST, getGameCatalog } from "@/data/builds-lottery/registry";
-import { validateAllCatalogs } from "@/lib/builds-lottery/validators";
+import { GameLotteryCatalogSchema, validateAllCatalogs } from "@/lib/builds-lottery/validators";
+import { hybridClass } from "@/data/builds-lottery/catalogs/titan-quest-2.v1_0";
 import {
     checkPoolViability,
     createDefaultFilters,
+    getEligibleNodesBySlot,
     rerollSingleSlot,
     rollFullBuild,
 } from "@/lib/builds-lottery/engine";
 import { clearAllLocks, toggleSlotLock } from "@/lib/builds-lottery/smart-locks";
 
+function verifyPool() {
+    const filters = createDefaultFilters();
+    const poe = getGameCatalog("poe-2");
+    const first = rollFullBuild(poe, {}, {}, filters, { rng: () => 0 });
+    assert.ok(first.ok);
+    const slots = first.slotsByKey;
+    const second = rerollSingleSlot(poe, "class", slots, {}, filters, {
+        characterName: "Nome escolhido",
+        rng: () => 0.99999,
+    });
+    assert.ok(second.ok);
+    assert.notEqual(second.slotsByKey.class.nodeId, slots.class.nodeId);
+    assert.deepEqual(second.slotsByKey.weaponCategory, slots.weaponCategory);
+    assert.deepEqual(second.slotsByKey.mainSkill, slots.mainSkill);
+    assert.equal(second.snapshot.characterName, "Nome escolhido");
+
+    const locked = toggleSlotLock(poe, "ascendancy", slots, {});
+    assert.deepEqual(toggleSlotLock(poe, "ascendancy", slots, locked), {});
+    const conflict = checkPoolViability(poe, slots, locked, {
+        ...filters, excludedNodeIds: [slots.class.nodeId],
+    });
+    assert.equal(conflict.blockingSlotKey, "class");
+    assert.ok(conflict.reason?.includes(slots.class.nodeName));
+
+    // A synthetic 71 x 71 graph exceeds the old 5000 cutoff.
+    const d4 = getGameCatalog("diablo-4");
+    const classes = Array.from({ length: 71 }, (_, i) => ({ ...d4.nodesBySlot.class[0], id: "c" + i }));
+    const parentIds = classes.map(c => c.id);
+    const skills = classes.map((_, i) => ({
+        ...d4.nodesBySlot.mainSkill[0], id: "s" + i, parentIds, isOffensiveBuildDefining: true,
+    }));
+    const graph = { ...d4, nodesBySlot: { class: classes, mainSkill: skills } };
+    const last = rollFullBuild(graph, {}, {}, filters, { rng: () => 0.999999 });
+    assert.ok(last.ok);
+    assert.equal(last.totalCombinations, 5041);
+    assert.equal(last.slotsByKey.class.nodeId, "c70");
+    assert.equal(last.slotsByKey.mainSkill.nodeId, "s70");
+    skills[70].parentIds = ["c0", "c70"];
+    const shared = toggleSlotLock(graph, "mainSkill", last.slotsByKey, {});
+    assert.equal(shared.class, undefined);
+    const eligible = getEligibleNodesBySlot(graph, last.slotsByKey, shared, filters);
+    assert.deepEqual(eligible.class.map(c => c.id), ["c0", "c70"]);
+    assert.deepEqual(eligible.mainSkill.map(c => c.id), ["s70"]);
+    const changed = rerollSingleSlot(graph, "class", last.slotsByKey, {}, filters, { rng: () => 0 });
+    assert.ok(changed.ok);
+    assert.equal(changed.slotsByKey.class.nodeId, "c0");
+    assert.equal(changed.slotsByKey.mainSkill.nodeId, "s70");
+}
+
+function verifyCatalogIntegrity() {
+    const poe = getGameCatalog("poe-2");
+    const orphan = structuredClone(poe);
+    orphan.nodesBySlot.ascendancy[0].parentIds = ["missing"];
+    assert.equal(GameLotteryCatalogSchema.safeParse(orphan).success, false);
+    const emptyClass = structuredClone(poe);
+    emptyClass.nodesBySlot.ascendancy = emptyClass.nodesBySlot.ascendancy.filter(
+        n => !n.parentIds?.includes(emptyClass.nodesBySlot.class[0].id),
+    );
+    assert.equal(GameLotteryCatalogSchema.safeParse(emptyClass).success, false);
+    const invalidAffinity = structuredClone(poe);
+    invalidAffinity.nodesBySlot.weaponCategory[0].affinityClassIds = [poe.nodesBySlot.ascendancy[0].id];
+    assert.equal(GameLotteryCatalogSchema.safeParse(invalidAffinity).success, false);
+    const extra = structuredClone(poe);
+    extra.nodesBySlot.ascendancy.push({ ...poe.nodesBySlot.ascendancy[0], id: "test-asc", name: "Test" });
+    assert.ok(GameLotteryCatalogSchema.safeParse(extra).success);
+    assert.equal(getGameCatalog("constructor").gameId, "diablo-4");
+    const { mastery1, mastery2 } = getGameCatalog("titan-quest-2").nodesBySlot;
+    const hybrids = new Set<string>();
+    for (const a of mastery1) for (const b of mastery2) {
+        if (a.id === b.id) continue;
+        const name = hybridClass(a.id, b.id);
+        assert.ok(name);
+        assert.equal(name, hybridClass(b.id, a.id));
+        hybrids.add(name);
+    }
+    assert.equal(hybrids.size, 15);
+}
+
 function main() {
+    verifyCatalogIntegrity();
+    assert.equal(decodeBuildSeed("v1.invalid"), null);
+    assert.equal(decodeBuildSeed("v1." + "A".repeat(8001)), null);
     console.log("1. Validando schemas Zod dos 5 catálogos Dez/2026...");
     const validations = validateAllCatalogs(GAME_CATALOG_LIST);
     for (const item of validations) {
@@ -33,6 +117,11 @@ function main() {
             });
             assert.equal(res.ok, true, `Roll failed for ${catalog.gameId}`);
             if (!res.ok) continue;
+            if (i === 0) {
+                const snapshot = { ...res.snapshot, characterName: "Dragão da Névoa", patchVersion: "legacy" };
+                const seed = encodeBuildSeed(snapshot);
+                assert.deepEqual(decodeBuildSeed(seed), snapshot);
+            }
 
             if (res.totalCombinations > 1 && lastFp) {
                 assert.notEqual(
@@ -84,6 +173,7 @@ function main() {
     }
 
     console.log("3. Testando Smart Locks (ascendente e descendente)...");
+    verifyPool();
     const poe2 = getGameCatalog("poe-2");
     const poe2Roll = rollFullBuild(poe2, {}, {}, createDefaultFilters());
     assert.equal(poe2Roll.ok, true);
@@ -102,7 +192,8 @@ function main() {
         // Reroll single slot with parent locked
         const locksClass = toggleSlotLock(poe2, "class", poe2Roll.slotsByKey, {});
         const rerolled = rerollSingleSlot(poe2, "ascendancy", poe2Roll.slotsByKey, locksClass, createDefaultFilters());
-        assert.equal(rerolled.ok, true);
+        const available = getEligibleNodesBySlot(poe2, poe2Roll.slotsByKey, locksClass, createDefaultFilters());
+        assert.equal(rerolled.ok, available.ascendancy.length > 1);
         if (rerolled.ok) {
             assert.equal(
                 rerolled.slotsByKey["class"].nodeId,

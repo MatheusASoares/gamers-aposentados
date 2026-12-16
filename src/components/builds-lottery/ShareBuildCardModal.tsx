@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { createBuildChallenge } from "@/app/lib/builds-lottery-actions";
+import { encodeBuildSeed } from "@/lib/builds-lottery/share-seed";
 import {
     formatShareMarkdown,
     renderBuildCardToBlob,
@@ -58,9 +59,9 @@ export function ShareBuildCardModal({
     const [copiedText, setCopiedText] = useState(false);
     const [copiedLink, setCopiedLink] = useState(false);
     const [downloadingPng, setDownloadingPng] = useState(false);
-    const [selectedMemberId, setSelectedMemberId] = useState(
-        members[0]?.userId ?? "",
-    );
+    const [selectedMemberId, setSelectedMemberId] = useState("");
+    const selectedMember = members.find((member) => member.userId === selectedMemberId);
+    const [copyError, setCopyError] = useState("");
     const [challengerNote, setChallengerNote] = useState("");
     const [sendingChallenge, setSendingChallenge] = useState(false);
     const [challengeFeedback, setChallengeFeedback] = useState<{
@@ -73,23 +74,31 @@ export function ShareBuildCardModal({
         const url = new URL("/builds-lottery", window.location.origin);
         url.searchParams.set("game", snapshot.gameId);
         if (code) url.searchParams.set("share", code);
+        else url.hash = "seed=" + encodeBuildSeed(snapshot);
         return url.toString();
     };
 
     const handleCopyText = async () => {
-        const markdown = formatShareMarkdown(
-            snapshot,
-            shareCode ? buildShareUrl(shareCode) : undefined,
-            guildName,
-        );
-        await navigator.clipboard.writeText(markdown);
+        setCopyError("");
+        try {
+            const markdown = formatShareMarkdown(snapshot, buildShareUrl(shareCode), guildName);
+            await navigator.clipboard.writeText(markdown);
+        } catch {
+            setCopyError("Não foi possível copiar. Confira a permissão de cópia do navegador.");
+            return;
+        }
         setCopiedText(true);
         setTimeout(() => setCopiedText(false), 2000);
     };
 
     const handleCopyLink = async () => {
-        if (!shareCode) return;
-        await navigator.clipboard.writeText(buildShareUrl(shareCode));
+        setCopyError("");
+        try {
+            await navigator.clipboard.writeText(buildShareUrl(shareCode));
+        } catch {
+            setCopyError("Não foi possível copiar o link. Tente compartilhar o texto ou o cartão.");
+            return;
+        }
         setCopiedLink(true);
         setTimeout(() => setCopiedLink(false), 2000);
     };
@@ -115,20 +124,22 @@ export function ShareBuildCardModal({
             onRequestLogin();
             return;
         }
-        if (!selectedMemberId) return;
+        if (!selectedMember || sendingChallenge) return;
 
         setChallengeFeedback(null);
         setSendingChallenge(true);
 
         const res = await createBuildChallenge({
             recipientId: selectedMemberId,
-            guildId: guildId || null,
+            guildId: selectedMember.source === "guild" ? guildId ?? null : null,
             snapshot,
             characterName: snapshot.characterName,
             challengerNote: challengerNote.trim() || null,
-        });
-
-        setSendingChallenge(false);
+        }).catch(() => null).finally(() => setSendingChallenge(false));
+        if (!res) {
+            setChallengeFeedback({ type: "error", message: "Falha de conexão. Confira os contratos enviados antes de repetir." });
+            return;
+        }
         if (!res.success || !res.challenge) {
             setChallengeFeedback({
                 type: "error",
@@ -138,6 +149,7 @@ export function ShareBuildCardModal({
         }
 
         onChallengeCreated(res.challenge);
+        setSelectedMemberId("");
         setChallengerNote("");
         setChallengeFeedback({
             type: "success",
@@ -196,7 +208,7 @@ export function ShareBuildCardModal({
                         type="button"
                         variant="outline"
                         onClick={handleCopyText}
-                        className="min-h-[44px] flex-1 gap-2 border-white/15 px-3.5 py-2 text-xs font-bold"
+                        className="h-auto whitespace-normal min-h-[44px] flex-1 gap-2 border-white/15 px-3.5 py-2 text-xs font-bold"
                     >
                         {copiedText ? (
                             <Check className="h-4 w-4 text-emerald-400" />
@@ -211,7 +223,7 @@ export function ShareBuildCardModal({
                         variant="outline"
                         disabled={downloadingPng}
                         onClick={handleDownloadCardPng}
-                        className="min-h-[44px] flex-1 gap-2 border-cyan-500/40 px-3.5 py-2 text-xs font-bold text-cyan-300"
+                        className="h-auto whitespace-normal min-h-[44px] flex-1 gap-2 border-cyan-500/40 px-3.5 py-2 text-xs font-bold text-cyan-300"
                     >
                         {downloadingPng ? (
                             <Loader2 className="h-4 w-4 animate-spin" />
@@ -221,7 +233,7 @@ export function ShareBuildCardModal({
                         <span>Baixar Card PNG</span>
                     </Button>
 
-                    {shareCode && (
+                    {copyError && <p role="alert" className="w-full text-sm text-red-300">{copyError}</p>}
                         <Button
                             type="button"
                             variant="outline"
@@ -236,10 +248,9 @@ export function ShareBuildCardModal({
                             <span>
                                 {copiedLink
                                     ? "Link Copiado!"
-                                    : `Copiar Link Direto (?share=${shareCode})`}
+                                    : "Copiar link direto"}
                             </span>
                         </Button>
-                    )}
                 </div>
 
                 {/* Challenge Member Form */}
@@ -280,10 +291,16 @@ export function ShareBuildCardModal({
                                 </Label>
                                 <select
                                     id="challenge-recipient"
-                                    value={selectedMemberId}
-                                    onChange={(e) => setSelectedMemberId(e.target.value)}
-                                    className="h-10 w-full rounded-md border border-input bg-zinc-900 px-3 text-sm font-medium text-white"
+                                    required
+                                    disabled={sendingChallenge}
+                                    value={selectedMember?.userId ?? ""}
+                                    onChange={(e) => {
+                                        setSelectedMemberId(e.target.value);
+                                        setChallengeFeedback(null);
+                                    }}
+                                    className="min-h-[44px] w-full rounded-md border border-input bg-zinc-900 px-3 text-sm font-medium text-white"
                                 >
+                                    <option value="" disabled>Selecione um membro</option>
                                     {members.map((m) => (
                                         <option key={m.userId} value={m.userId}>
                                             {m.name} {m.username ? `(@${m.username})` : ""} •{" "}
@@ -325,7 +342,7 @@ export function ShareBuildCardModal({
 
                             <Button
                                 type="submit"
-                                disabled={sendingChallenge}
+                                disabled={sendingChallenge || !selectedMember}
                                 className="min-h-[44px] w-full gap-2 bg-theme-primary px-4 py-2 text-xs font-bold text-white hover:opacity-90"
                             >
                                 {sendingChallenge ? (

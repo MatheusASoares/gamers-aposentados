@@ -22,7 +22,7 @@ export const GAME_CATALOG_LIST: GameLotteryCatalog[] = [
 ];
 
 export function getGameCatalog(gameId: string | undefined | null): GameLotteryCatalog {
-    if (gameId && gameId in ACTIVE_GAME_CATALOGS) {
+    if (gameId && Object.prototype.hasOwnProperty.call(ACTIVE_GAME_CATALOGS, gameId)) {
         return ACTIVE_GAME_CATALOGS[gameId as SupportedGameId];
     }
     return DIABLO_4_CATALOG;

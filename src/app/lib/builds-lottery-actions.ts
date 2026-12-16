@@ -1,8 +1,11 @@
 "use server";
 
 import { randomBytes } from "node:crypto";
+import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
+import { syncCatalog } from "@/services/builds-lottery-sync-service";
+export type { CatalogOverrideDTO } from "@/services/builds-lottery-sync-service";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import {
@@ -10,6 +13,7 @@ import {
     RespondChallengeInputSchema,
     RollSnapshotSchema,
     SaveBuildInputSchema,
+    SupportedGameIdSchema,
     UpdateSavedBuildInputSchema,
 } from "@/lib/builds-lottery/validators";
 import type {
@@ -22,7 +26,7 @@ import type {
 } from "@/types/builds-lottery";
 
 function generateShareCode(): string {
-    return randomBytes(5).toString("hex").toUpperCase();
+    return randomBytes(16).toString("hex").toUpperCase();
 }
 
 function parseSnapshotSafe(raw: unknown): RollSnapshot | null {
@@ -59,7 +63,7 @@ function mapSavedBuild(row: {
         patchVersion: row.patch_version,
         seasonLabel: row.season_label,
         systemModel: row.system_model as CatalogSystemModel,
-        rollSnapshot: snapshot,
+        rollSnapshot: { ...snapshot, characterName: row.character_name },
         isChaosMode: row.is_chaos_mode,
         characterName: row.character_name,
         customTitle: row.custom_title,
@@ -134,7 +138,7 @@ function mapChallenge(row: {
         patchVersion: row.patch_version,
         seasonLabel: row.season_label,
         systemModel: row.system_model as CatalogSystemModel,
-        rollSnapshot: snapshot,
+        rollSnapshot: { ...snapshot, characterName: row.character_name },
         isChaosMode: row.is_chaos_mode,
         characterName: row.character_name,
         challengerNote: row.challenger_note,
@@ -186,7 +190,7 @@ export async function saveBuildToGrimoire(rawInput: unknown) {
         };
     }
 
-    const { snapshot, customTitle, characterName, notes, externalUrl, status, sourceChallengeId } =
+    const { snapshot, customTitle, characterName, notes, externalUrl, status } =
         parsed.data;
 
     try {
@@ -197,7 +201,7 @@ export async function saveBuildToGrimoire(rawInput: unknown) {
                 patch_version: snapshot.patchVersion,
                 season_label: snapshot.seasonLabel,
                 system_model: snapshot.systemModel,
-                roll_snapshot: snapshot as unknown as Prisma.InputJsonValue,
+                roll_snapshot: { ...snapshot, characterName } as unknown as Prisma.InputJsonValue,
                 is_chaos_mode: Boolean(snapshot.chaosModifier),
                 character_name: characterName,
                 custom_title: customTitle,
@@ -205,7 +209,6 @@ export async function saveBuildToGrimoire(rawInput: unknown) {
                 external_url: externalUrl || null,
                 status,
                 share_code: generateShareCode(),
-                source_challenge_id: sourceChallengeId ?? null,
             },
         });
 
@@ -238,16 +241,8 @@ export async function updateSavedBuild(rawInput: unknown) {
     const { id, customTitle, notes, externalUrl, status } = parsed.data;
 
     try {
-        const existing = await prisma.savedBuild.findUnique({
-            where: { id },
-            select: { user_id: true },
-        });
-        if (!existing || existing.user_id !== session.user.id) {
-            return { success: false as const, error: "Build não encontrada ou sem permissão." };
-        }
-
         const updated = await prisma.savedBuild.update({
-            where: { id },
+            where: { id, user_id: session.user.id },
             data: {
                 custom_title: customTitle,
                 notes: notes || null,
@@ -271,15 +266,16 @@ export async function deleteSavedBuild(id: string) {
     }
 
     try {
-        const existing = await prisma.savedBuild.findUnique({
-            where: { id },
-            select: { user_id: true },
+        if (!z.uuid().safeParse(id).success) {
+            return { success: false as const, error: "Build inválida." };
+        }
+        const removed = await prisma.savedBuild.deleteMany({
+            where: { id, user_id: session.user.id },
         });
-        if (!existing || existing.user_id !== session.user.id) {
+        if (!removed.count) {
             return { success: false as const, error: "Build não encontrada ou sem permissão." };
         }
 
-        await prisma.savedBuild.delete({ where: { id } });
         revalidatePath("/builds-lottery");
         return { success: true as const };
     } catch (error) {
@@ -342,12 +338,16 @@ export async function getChallengeableMembers(
 ): Promise<ChallengeMemberOption[]> {
     const session = await auth();
     if (!session?.user?.id) return [];
+    if (activeGuildId != null && !z.uuid().safeParse(activeGuildId).success) return [];
 
     try {
         const seenIds = new Set<string>([session.user.id]);
         const options: ChallengeMemberOption[] = [];
 
-        if (activeGuildId) {
+        if (activeGuildId && await prisma.guildMember.findFirst({
+            where: { guild_id: activeGuildId, user_id: session.user.id },
+            select: { user_id: true },
+        })) {
             const guildMembers = await prisma.guildMember.findMany({
                 where: { guild_id: activeGuildId },
                 include: {
@@ -430,6 +430,16 @@ export async function createBuildChallenge(rawInput: unknown) {
             equipped_frame: true,
         };
 
+        if (guildId) {
+            const participants = await prisma.guildMember.findMany({
+                where: { guild_id: guildId, user_id: { in: [session.user.id, recipientId] } },
+                select: { user_id: true },
+            });
+            if (new Set(participants.map(member => member.user_id)).size !== 2) {
+                return { success: false as const, error: "Os dois jogadores devem pertencer à guilda." };
+            }
+        }
+
         const created = await prisma.buildChallenge.create({
             data: {
                 challenger_id: session.user.id,
@@ -439,7 +449,7 @@ export async function createBuildChallenge(rawInput: unknown) {
                 patch_version: snapshot.patchVersion,
                 season_label: snapshot.seasonLabel,
                 system_model: snapshot.systemModel,
-                roll_snapshot: snapshot as unknown as Prisma.InputJsonValue,
+                roll_snapshot: { ...snapshot, characterName } as unknown as Prisma.InputJsonValue,
                 is_chaos_mode: Boolean(snapshot.chaosModifier),
                 character_name: characterName,
                 challenger_note: challengerNote || null,
@@ -480,77 +490,66 @@ export async function respondToBuildChallenge(rawInput: unknown) {
     const { challengeId, action, proofNote } = parsed.data;
 
     try {
-        const challenge = await prisma.buildChallenge.findUnique({
-            where: { id: challengeId },
-        });
-        if (!challenge || challenge.recipient_id !== session.user.id) {
-            return { success: false as const, error: "Contrato não encontrado ou sem permissão." };
-        }
-
-        const nextStatus =
-            action === "ACCEPT"
-                ? "ACCEPTED"
-                : action === "DECLINE"
-                  ? "DECLINED"
-                  : "COMPLETED";
-
-        const userSelect = {
-            id: true,
-            name: true,
-            username: true,
-            image: true,
-            equipped_frame: true,
-        };
-
-        const updated = await prisma.buildChallenge.update({
-            where: { id: challengeId },
-            data: {
-                status: nextStatus,
-                accepted_at: action === "ACCEPT" ? new Date() : challenge.accepted_at,
-                completed_at: action === "COMPLETE" ? new Date() : challenge.completed_at,
-                proof_note: proofNote !== undefined ? proofNote : challenge.proof_note,
-            },
-            include: {
-                challenger: { select: userSelect },
-                recipient: { select: userSelect },
-            },
-        });
-
-        // When accepting a challenge, auto-create an entry in the recipient's Grimoire if none exists yet
-        if (action === "ACCEPT") {
-            const existingDerived = await prisma.savedBuild.findFirst({
-                where: {
-                    user_id: session.user.id,
-                    source_challenge_id: challenge.id,
-                },
-                select: { id: true },
+        const userId = session.user.id;
+        const result = await prisma.$transaction(async tx => {
+            const where = {
+                id: challengeId, recipient_id: userId,
+                status: action === "COMPLETE" ? "ACCEPTED" as const : "PENDING" as const,
+            };
+            const changed = await tx.buildChallenge.updateMany({
+                where,
+                data: action === "ACCEPT"
+                    ? { status: "ACCEPTED", accepted_at: new Date() }
+                    : action === "DECLINE"
+                        ? { status: "DECLINED" }
+                        : { status: "COMPLETED", completed_at: new Date(), proof_note: proofNote ?? null },
             });
+            const select = { id: true, name: true, username: true, image: true, equipped_frame: true };
+            const row = await tx.buildChallenge.findUnique({
+                where: { id: challengeId, recipient_id: userId },
+                include: { challenger: { select }, recipient: { select } },
+            });
+            if (!row) return { success: false as const, error: "Contrato indisponível." };
+            const challenge = mapChallenge(row);
+            if (!challenge) throw new Error("Snapshot de contrato inválido.");
 
-            if (!existingDerived) {
-                await prisma.savedBuild.create({
+            let build: SavedBuildDTO | null = null;
+            if (row.status === "ACCEPTED" || row.status === "COMPLETED") {
+                const existing = await tx.savedBuild.findFirst({
+                    where: { user_id: userId, source_challenge_id: row.id },
+                });
+                if (existing) build = mapSavedBuild(existing);
+            }
+            if (!changed.count) {
+                return { success: false as const, challenge, build,
+                    error: "O contrato já mudou. Atualizamos a lista com o estado atual." };
+            }
+            if (action === "ACCEPT" && !build) {
+                build = mapSavedBuild(await tx.savedBuild.create({
                     data: {
-                        user_id: session.user.id,
-                        game_id: challenge.game_id,
-                        patch_version: challenge.patch_version,
-                        season_label: challenge.season_label,
-                        system_model: challenge.system_model,
-                        roll_snapshot: challenge.roll_snapshot as Prisma.InputJsonValue,
-                        is_chaos_mode: challenge.is_chaos_mode,
-                        character_name: challenge.character_name,
-                        custom_title: `Contrato: ${challenge.character_name}`,
-                        notes: challenge.challenger_note
-                            ? `Desafio recebido: "${challenge.challenger_note}"`
+                        user_id: userId,
+                        game_id: row.game_id,
+                        patch_version: row.patch_version,
+                        season_label: row.season_label,
+                        system_model: row.system_model,
+                        roll_snapshot: row.roll_snapshot as Prisma.InputJsonValue,
+                        is_chaos_mode: row.is_chaos_mode,
+                        character_name: row.character_name,
+                        custom_title: `Contrato: ${row.character_name}`,
+                        notes: row.challenger_note
+                            ? `Desafio recebido: "${row.challenger_note}"`
                             : "Desafio aceito na Roleta de Contrato.",
                         status: "PLAYING",
                         share_code: generateShareCode(),
-                        source_challenge_id: challenge.id,
+                        source_challenge_id: row.id,
                     },
-                });
+                }));
+                if (!build) throw new Error("Build derivada inválida.");
             }
-        }
-
-        revalidatePath("/builds-lottery");
-        return { success: true as const, challenge: mapChallenge(updated) };
+            return { success: true as const, challenge, build };
+        });
+        if (result.success) revalidatePath("/builds-lottery");
+        return result;
     } catch (error) {
         console.error("Failed to respond to build challenge:", error);
         return { success: false as const, error: "Erro ao atualizar contrato de desafio." };
@@ -562,20 +561,21 @@ export interface SharedBuildPreview {
     sourceType: "saved_build" | "challenge";
     title: string;
     authorName: string;
-    note: string | null;
     snapshot: RollSnapshot;
 }
 
 export async function getSharedBuildByCode(
     shareCode: string,
 ): Promise<SharedBuildPreview | null> {
+    if (typeof shareCode !== "string") return null;
     const cleanCode = shareCode.trim().toUpperCase();
-    if (!cleanCode) return null;
+    if (!/^(?:[A-F0-9]{10}|[A-F0-9]{32})$/.test(cleanCode)) return null;
 
     try {
         const saved = await prisma.savedBuild.findUnique({
             where: { share_code: cleanCode },
-            include: {
+            select: {
+                share_code: true, custom_title: true, roll_snapshot: true, character_name: true,
                 user: { select: { name: true, username: true } },
             },
         });
@@ -587,14 +587,14 @@ export async function getSharedBuildByCode(
                 sourceType: "saved_build",
                 title: saved.custom_title,
                 authorName: saved.user.name || saved.user.username || "Membro da Guilda",
-                note: saved.notes,
-                snapshot,
+                snapshot: { ...snapshot, characterName: saved.character_name },
             };
         }
 
         const challenge = await prisma.buildChallenge.findUnique({
             where: { share_code: cleanCode },
-            include: {
+            select: {
+                share_code: true, character_name: true, roll_snapshot: true,
                 challenger: { select: { name: true, username: true } },
             },
         });
@@ -609,8 +609,7 @@ export async function getSharedBuildByCode(
                     challenge.challenger.name ||
                     challenge.challenger.username ||
                     "Membro da Guilda",
-                note: challenge.challenger_note,
-                snapshot,
+                snapshot: { ...snapshot, characterName: challenge.character_name },
             };
         }
 
@@ -618,5 +617,29 @@ export async function getSharedBuildByCode(
     } catch (error) {
         console.error("Failed to fetch shared build by code:", error);
         return null;
+    }
+}
+
+export async function verifyAndSyncGameCatalogAction(gameId: unknown, forceRefresh = false) {
+    const session = await auth();
+    if (!session?.user?.id) {
+        return { success: false as const, error: "Faça login para verificar o jogo." };
+    }
+    const parsed = SupportedGameIdSchema.safeParse(gameId);
+    if (!parsed.success || typeof forceRefresh !== "boolean") {
+        return { success: false as const, error: "Jogo ou opção inválida." };
+    }
+    try {
+        if (forceRefresh) {
+            const user = await prisma.user.findUnique({
+                where: { id: session.user.id }, select: { role: true },
+            });
+            if (user?.role !== "GUILD_MASTER") {
+                return { success: false as const, error: "Sem permissão para forçar atualização." };
+            }
+        }
+        return await syncCatalog(prisma.lotteryCatalogOverride, parsed.data, session.user.id, forceRefresh);
+    } catch {
+        return { success: false as const, error: "Não foi possível confirmar o patch. Catálogo anterior preservado." };
     }
 }

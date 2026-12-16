@@ -1,4 +1,5 @@
 import type { RollSnapshot, SessionHistoryItem } from "@/types/builds-lottery";
+import { RollSnapshotSchema } from "./validators";
 
 const STORAGE_KEY = "gp_builds_lottery_history_v1";
 const MAX_HISTORY_ITEMS = 10;
@@ -10,7 +11,11 @@ export function loadSessionHistory(): SessionHistoryItem[] {
         if (!raw) return [];
         const parsed = JSON.parse(raw);
         if (!Array.isArray(parsed)) return [];
-        return parsed.slice(0, MAX_HISTORY_ITEMS);
+        return parsed.slice(0, MAX_HISTORY_ITEMS).flatMap((item) => {
+            if (typeof item?.id !== "string" || typeof item.savedAt !== "string") return [];
+            const result = RollSnapshotSchema.safeParse(item.snapshot);
+            return result.success ? [{ id: item.id, savedAt: item.savedAt, snapshot: result.data }] : [];
+        });
     } catch {
         return [];
     }

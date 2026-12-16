@@ -9,6 +9,7 @@ import { respondToBuildChallenge } from "@/app/lib/builds-lottery-actions";
 import type {
     BuildChallengeDTO,
     BuildChallengeStatusValue,
+    SavedBuildDTO,
 } from "@/types/builds-lottery";
 
 interface MemberChallengesTabProps {
@@ -17,7 +18,7 @@ interface MemberChallengesTabProps {
     isAuthenticated: boolean;
     dbReady: boolean;
     onRequestLogin: () => void;
-    onChallengeUpdated: (updated: BuildChallengeDTO) => void;
+    onChallengeUpdated: (updated: BuildChallengeDTO, build: SavedBuildDTO | null) => void;
 }
 
 const CHALLENGE_STATUS_BADGE: Record<
@@ -51,6 +52,7 @@ export function MemberChallengesTab({
     onChallengeUpdated,
 }: MemberChallengesTabProps) {
     const [busyId, setBusyId] = useState<string | null>(null);
+    const [notice, setNotice] = useState("");
 
     if (!isAuthenticated) {
         return (
@@ -93,10 +95,15 @@ export function MemberChallengesTab({
         action: "ACCEPT" | "DECLINE" | "COMPLETE",
     ) => {
         setBusyId(challengeId);
-        const res = await respondToBuildChallenge({ challengeId, action });
-        setBusyId(null);
-        if (res.success && res.challenge) {
-            onChallengeUpdated(res.challenge);
+        setNotice("");
+        try {
+            const res = await respondToBuildChallenge({ challengeId, action });
+            if ("challenge" in res) onChallengeUpdated(res.challenge, res.build);
+            if (!res.success) setNotice(res.error);
+        } catch {
+            setNotice("Não foi possível confirmar a resposta. Atualize a página para conferir o contrato.");
+        } finally {
+            setBusyId(null);
         }
     };
 
@@ -207,6 +214,7 @@ export function MemberChallengesTab({
 
     return (
         <div className="space-y-6">
+            {notice && <p role="status" className="text-sm text-amber-200">{notice}</p>}
             <section className="space-y-3">
                 <div className="flex items-center gap-2">
                     <ShieldAlert className="h-4.5 w-4.5 text-amber-400" />

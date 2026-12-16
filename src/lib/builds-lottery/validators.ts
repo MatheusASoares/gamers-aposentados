@@ -39,8 +39,26 @@ export const SlotRoleSchema = z.enum([
     "armorWeight",
 ]);
 
+const key = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,95}$/).refine(value => !(value in Object.prototype));
+
+const layouts = {
+    "class-to-skill": ["class", "mainSkill:class"],
+    "class-ascendancy-weapon-gem": ["class", "ascendancy:class", "weaponCategory", "mainSkill:weaponCategory"],
+    "class-mastery-skill": ["class", "mastery:class", "mainSkill:class"],
+    "dual-mastery-skill": ["mastery1", "mastery2", "mainSkill:mastery1:mastery2"],
+    "attribute-based": ["archetype", "weaponCategory:archetype", "runeElement", "armorWeight"],
+    "class-based": null,
+};
+const modelsByGame: Record<GameLotteryCatalog["gameId"], string[]> = {
+    "diablo-4": ["class-to-skill"],
+    "poe-2": ["class-ascendancy-weapon-gem"],
+    "last-epoch": ["class-mastery-skill"],
+    "titan-quest-2": ["dual-mastery-skill"],
+    "no-rest-for-the-wicked": ["attribute-based", "class-based"],
+};
+
 export const CatalogNodeSchema = z.object({
-    id: z.string().min(1),
+    id: key,
     name: z.string().min(1),
     slotRole: SlotRoleSchema,
     description: z.string().optional(),
@@ -55,7 +73,7 @@ export const CatalogNodeSchema = z.object({
 });
 
 export const SlotDefinitionSchema = z.object({
-    slotKey: z.string().min(1),
+    slotKey: key,
     label: z.string().min(1),
     slotRole: SlotRoleSchema,
     dependsOnSlots: z.array(z.string().min(1)),
@@ -64,9 +82,9 @@ export const SlotDefinitionSchema = z.object({
 });
 
 export const ChaosModifierSchema = z.object({
-    id: z.string().min(1),
-    title: z.string().min(1),
-    restriction: z.string().min(1),
+    id: key,
+    title: z.string().min(1).max(120),
+    restriction: z.string().min(1).max(600),
     difficulty: z.enum(["SPICY", "BRUTAL", "INSANE"]),
 });
 
@@ -92,11 +110,11 @@ export const GameLotteryCatalogSchema = z
             z.object({
                 label: z.string().min(1),
                 domain: z.string().min(1),
-                urlTemplate: z.string().min(1),
+                urlTemplate: z.string().url().startsWith("https://"),
             }),
         ),
         slots: z.array(SlotDefinitionSchema).min(2),
-        nodesBySlot: z.record(z.string(), z.array(CatalogNodeSchema)),
+        nodesBySlot: z.record(key, z.array(CatalogNodeSchema).max(600)),
         nameGeneratorPool: z.object({
             prefixesByTag: z.record(z.string(), z.array(z.string().min(1))),
             cores: z.array(z.string().min(1)).min(3),
@@ -105,235 +123,102 @@ export const GameLotteryCatalogSchema = z
         chaosModifiers: z.array(ChaosModifierSchema).min(5),
     })
     .superRefine((catalog, ctx) => {
-        const slotKeys = new Set(catalog.slots.map((s) => s.slotKey));
-        const allNodeIds = new Set<string>();
-        const nodeToSlot = new Map<string, string>();
-
-        for (const slot of catalog.slots) {
-            const nodes = catalog.nodesBySlot[slot.slotKey];
-            if (!nodes || nodes.length === 0) {
-                ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    message: `[${catalog.gameId}] Slot "${slot.slotKey}" has no nodes.`,
-                });
-                continue;
-            }
-
-            for (const depSlot of slot.dependsOnSlots) {
-                if (!slotKeys.has(depSlot)) {
-                    ctx.addIssue({
-                        code: z.ZodIssueCode.custom,
-                        message: `[${catalog.gameId}] Slot "${slot.slotKey}" depends on unknown slot "${depSlot}".`,
-                    });
-                }
-            }
-
-            if (slot.distinctFromSlot && !slotKeys.has(slot.distinctFromSlot)) {
-                ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    message: `[${catalog.gameId}] Slot "${slot.slotKey}" references unknown distinctFromSlot "${slot.distinctFromSlot}".`,
-                });
-            }
-
-            for (const node of nodes) {
-                if (node.slotRole !== slot.slotRole) {
-                    ctx.addIssue({
-                        code: z.ZodIssueCode.custom,
-                        message: `[${catalog.gameId}] Node "${node.id}" role "${node.slotRole}" does not match slot role "${slot.slotRole}".`,
-                    });
-                }
-                if (!node.isActionEquipable) {
-                    ctx.addIssue({
-                        code: z.ZodIssueCode.custom,
-                        message: `[${catalog.gameId}] Node "${node.id}" must have isActionEquipable: true.`,
-                    });
-                }
-                for (const tag of node.tags) {
-                    if (FORBIDDEN_CATALOG_TAGS.has(tag)) {
-                        ctx.addIssue({
-                            code: z.ZodIssueCode.custom,
-                            message: `[${catalog.gameId}] Node "${node.id}" contains forbidden tag "${tag}".`,
-                        });
-                    }
-                }
-                if (slot.slotKey !== "mastery2" && allNodeIds.has(node.id)) {
-                    ctx.addIssue({
-                        code: z.ZodIssueCode.custom,
-                        message: `[${catalog.gameId}] Duplicate node id "${node.id}".`,
-                    });
-                }
-                allNodeIds.add(node.id);
-                nodeToSlot.set(node.id, slot.slotKey);
-            }
+        const invalid = (message: string) => ctx.addIssue({
+            code: "custom", message: "[" + catalog.gameId + "] " + message,
+        });
+        const { slots, nodesBySlot: pools, systemModel } = catalog;
+        const layout = layouts[systemModel];
+        const seen = new Set<string>();
+        const ids = new Set<string>();
+        const classes = pools.class ?? [];
+        const skills = pools.mainSkill ?? [];
+        if (!modelsByGame[catalog.gameId].includes(systemModel) ||
+            (layout && layout.join("|") !== slots.map(s => [s.slotKey, ...s.dependsOnSlots].join(":")).join("|")) ||
+            Object.keys(pools).length !== slots.length || slots.length > 6) {
+            invalid("Incompatible slot layout");
+            return;
         }
 
-        // Cross-reference parentIds, exclusiveParentId, and affinityClassIds
-        for (const slot of catalog.slots) {
-            const nodes = catalog.nodesBySlot[slot.slotKey] ?? [];
-            const validParentIds = new Set(
-                slot.dependsOnSlots.flatMap((depKey) =>
-                    (catalog.nodesBySlot[depKey] ?? []).map((n) => n.id),
-                ),
-            );
-
-            for (const node of nodes) {
-                if (slot.dependsOnSlots.length > 0) {
-                    if (!node.parentIds || node.parentIds.length === 0) {
-                        ctx.addIssue({
-                            code: z.ZodIssueCode.custom,
-                            message: `[${catalog.gameId}] Dependent node "${node.id}" in slot "${slot.slotKey}" must declare parentIds.`,
-                        });
-                    } else {
-                        for (const pid of node.parentIds) {
-                            if (!validParentIds.has(pid)) {
-                                ctx.addIssue({
-                                    code: z.ZodIssueCode.custom,
-                                    message: `[${catalog.gameId}] Node "${node.id}" references orphan parentId "${pid}".`,
-                                });
-                            }
-                        }
-                    }
+        for (const slot of slots) {
+            const { slotKey: name, dependsOnSlots: deps } = slot;
+            const nodes = pools[name] ?? [];
+            if (!nodes.length || seen.has(name) || deps.some(d => !seen.has(d)) ||
+                slot.distinctFromSlot !== (name === "mastery2" ? "mastery1" : undefined)) {
+                invalid("Missing, duplicate or misordered slot " + name);
+                return;
+            }
+            seen.add(name);
+            const parents = new Set(deps.flatMap(d => pools[d].map(n => n.id)));
+            const local = new Set<string>();
+            for (const n of nodes) {
+                const refs = n.parentIds ?? [];
+                if (local.has(n.id) || (ids.has(n.id) && name !== "mastery2") ||
+                    (name === "mastery2" && !pools.mastery1.some(m => m.id === n.id && m.name === n.name))) {
+                    invalid("Duplicate or mismatched node " + n.id);
                 }
-
-                if (node.exclusiveParentId && !allNodeIds.has(node.exclusiveParentId)) {
-                    ctx.addIssue({
-                        code: z.ZodIssueCode.custom,
-                        message: `[${catalog.gameId}] Node "${node.id}" references orphan exclusiveParentId "${node.exclusiveParentId}".`,
-                    });
+                local.add(n.id);
+                ids.add(n.id);
+                if (n.slotRole !== slot.slotRole || !n.isActionEquipable ||
+                    n.tags.some(t => FORBIDDEN_CATALOG_TAGS.has(t))) invalid("Invalid node " + n.id);
+                if (Boolean(deps.length) !== Boolean(refs.length) || refs.some(id => !parents.has(id)) ||
+                    new Set(refs).size !== refs.length || (slot.slotRole === "specialization" && refs.length !== 1)) {
+                    invalid("Invalid parents for " + n.id);
                 }
-
-                if (node.affinityClassIds) {
-                    for (const cid of node.affinityClassIds) {
-                        if (!allNodeIds.has(cid)) {
-                            ctx.addIssue({
-                                code: z.ZodIssueCode.custom,
-                                message: `[${catalog.gameId}] Node "${node.id}" references orphan affinityClassId "${cid}".`,
-                            });
-                        }
-                    }
+                if (n.exclusiveParentId && (systemModel !== "class-mastery-skill" || name !== "mainSkill" ||
+                    !pools.mastery.some(m => m.id === n.exclusiveParentId && refs.length === 1 && refs[0] === m.parentIds?.[0]))) {
+                    invalid("Invalid mastery for " + n.id);
+                }
+                if (n.affinityClassIds && (name !== "weaponCategory" || !n.affinityClassIds.length ||
+                    n.affinityClassIds.some(id => !classes.some(c => c.id === id)))) invalid("Invalid affinity for " + n.id);
+            }
+            for (const id of parents) {
+                if (!nodes.some(n => n.parentIds?.includes(id) && (slot.slotRole !== "mainSkill" || n.isOffensiveBuildDefining))) {
+                    invalid("No eligible child for " + id);
                 }
             }
         }
-
-        // Game-specific invariants
-        if (catalog.gameId === "diablo-4") {
-            const classes = catalog.nodesBySlot["class"] ?? [];
-            if (classes.length !== 8) {
-                ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    message: `[diablo-4] Expected 8 classes, found ${classes.length}.`,
-                });
-            }
-            const skills = catalog.nodesBySlot["mainSkill"] ?? [];
-            for (const cls of classes) {
-                const offensiveCount = skills.filter(
-                    (s) => s.isOffensiveBuildDefining && s.parentIds?.includes(cls.id),
-                ).length;
-                if (offensiveCount < 3) {
-                    ctx.addIssue({
-                        code: z.ZodIssueCode.custom,
-                        message: `[diablo-4] Class "${cls.id}" must have at least 3 offensive build-defining skills (found ${offensiveCount}).`,
-                    });
-                }
-            }
+        if ((pools[slots[0].slotKey]?.length ?? 0) < 2 ||
+            (systemModel === "dual-mastery-skill" && pools.mastery1.length !== pools.mastery2.length)) {
+            invalid("Insufficient or inconsistent starting choices");
         }
-
-        if (catalog.gameId === "poe-2") {
-            const classes = catalog.nodesBySlot["class"] ?? [];
-            const ascendancies = catalog.nodesBySlot["ascendancy"] ?? [];
-            const weaponCategories = catalog.nodesBySlot["weaponCategory"] ?? [];
-            const skills = catalog.nodesBySlot["mainSkill"] ?? [];
-
-            if (classes.length !== 12) {
-                ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    message: `[poe-2] Expected 12 classes, found ${classes.length}.`,
-                });
-            }
-            if (ascendancies.length !== 36) {
-                ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    message: `[poe-2] Expected 36 ascendancies, found ${ascendancies.length}.`,
-                });
-            }
-            if (weaponCategories.length !== 14) {
-                ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    message: `[poe-2] Expected 14 weapon categories, found ${weaponCategories.length}.`,
-                });
-            }
-            for (const asc of ascendancies) {
-                if (!asc.parentIds || asc.parentIds.length !== 1) {
-                    ctx.addIssue({
-                        code: z.ZodIssueCode.custom,
-                        message: `[poe-2] Ascendancy "${asc.id}" must have exactly 1 parent class.`,
-                    });
-                }
-            }
-            for (const wc of weaponCategories) {
-                const offensiveSkills = skills.filter(
-                    (s) => s.isOffensiveBuildDefining && s.parentIds?.includes(wc.id),
-                );
-                if (offensiveSkills.length === 0) {
-                    ctx.addIssue({
-                        code: z.ZodIssueCode.custom,
-                        message: `[poe-2] Weapon category "${wc.id}" has no offensive mainSkill.`,
-                    });
-                }
-            }
+        for (const m of pools.mastery ?? []) {
+            if (!skills.some(s => s.isOffensiveBuildDefining && s.parentIds?.includes(m.parentIds?.[0] ?? "") &&
+                (!s.exclusiveParentId || s.exclusiveParentId === m.id))) invalid("No offensive skill for " + m.id);
         }
-
-        if (catalog.gameId === "last-epoch") {
-            const classes = catalog.nodesBySlot["class"] ?? [];
-            const masteries = catalog.nodesBySlot["mastery"] ?? [];
-            const skills = catalog.nodesBySlot["mainSkill"] ?? [];
-            if (classes.length !== 5 || masteries.length !== 15) {
-                ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    message: `[last-epoch] Expected 5 classes and 15 masteries.`,
-                });
-            }
-            for (const mastery of masteries) {
-                const classId = mastery.parentIds?.[0];
-                const validSkills = skills.filter(
-                    (s) =>
-                        s.isOffensiveBuildDefining &&
-                        s.parentIds?.includes(classId ?? "") &&
-                        (!s.exclusiveParentId || s.exclusiveParentId === mastery.id),
-                );
-                if (validSkills.length === 0) {
-                    ctx.addIssue({
-                        code: z.ZodIssueCode.custom,
-                        message: `[last-epoch] Mastery "${mastery.id}" has no offensive mainSkill.`,
-                    });
+        if (systemModel === "class-ascendancy-weapon-gem") {
+            for (const c of classes) {
+                if (!pools.weaponCategory.some(w => !w.affinityClassIds || w.affinityClassIds.includes(c.id))) {
+                    invalid("No compatible category for " + c.id);
                 }
             }
         }
     });
 
 export const RolledSlotEntrySchema = z.object({
-    slotKey: z.string().min(1),
-    slotLabel: z.string().min(1),
+    slotKey: key,
+    slotLabel: z.string().min(1).max(120),
     slotRole: SlotRoleSchema,
-    nodeId: z.string().min(1),
-    nodeName: z.string().min(1),
-    description: z.string().optional(),
-    tags: z.array(z.string()),
-    themeColor: z.string().optional(),
+    nodeId: key,
+    nodeName: z.string().min(1).max(160),
+    description: z.string().max(600).optional(),
+    tags: z.array(z.string().max(100)).max(20),
+    themeColor: z.string().regex(/^#[a-f0-9]{6}$/i).optional(),
 });
 
 export const RollSnapshotSchema = z.object({
     gameId: SupportedGameIdSchema,
-    gameTitle: z.string().min(1),
-    patchVersion: z.string().min(1),
-    seasonLabel: z.string().min(1),
+    gameTitle: z.string().min(1).max(120),
+    patchVersion: z.string().min(1).max(100),
+    seasonLabel: z.string().min(1).max(120),
     systemModel: CatalogSystemModelSchema,
-    slots: z.array(RolledSlotEntrySchema).min(2),
+    slots: z.array(RolledSlotEntrySchema).min(2).max(6).refine(entries => new Set(entries.map(e => e.slotKey)).size === entries.length),
     chaosModifier: ChaosModifierSchema.nullable(),
     characterName: z.string().min(1).max(80),
-    fingerprint: z.string().min(1),
-    rolledAt: z.string().min(1),
-});
+    fingerprint: z.string().min(1).max(1200),
+    rolledAt: z.string().datetime({ offset: true }),
+}).refine(snapshot => modelsByGame[snapshot.gameId].includes(snapshot.systemModel) &&
+    snapshot.fingerprint === snapshot.slots.map(s => s.slotKey + ":" + s.nodeId).join("|"),
+    "Snapshot inconsistente.");
 
 export const SavedBuildStatusSchema = z.enum([
     "THEORYCRAFTING",

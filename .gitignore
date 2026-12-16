@@ -52,6 +52,7 @@ next-env.d.ts
 # Temporary / Scratch scripts and dumps
 /scratch/
 *.sql
+!prisma/migrations/*/migration.sql
 
 # Antigravity Kit & Stitch
 /.agent/

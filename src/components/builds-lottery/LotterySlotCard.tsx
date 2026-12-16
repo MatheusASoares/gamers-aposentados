@@ -31,7 +31,7 @@ export function LotterySlotCard({
     return (
         <div
             className={cn(
-                "relative flex flex-col justify-between rounded-2xl border p-4 sm:p-5 transition-all duration-300",
+                "relative @container flex min-w-0 flex-col justify-between rounded-2xl border p-3 sm:p-4 lg:p-3 2xl:p-4 [overflow-wrap:anywhere] transition-all duration-300",
                 "bg-zinc-950/85 backdrop-blur-md",
                 isLocked
                     ? "border-theme-primary shadow-[0_0_25px_var(--theme-glow)]"
@@ -40,13 +40,13 @@ export function LotterySlotCard({
             )}
         >
             {/* Top Row: Slot Label + Lock Badge */}
-            <div className="flex items-start justify-between gap-2">
-                <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 grow basis-28 space-y-1">
                     <span className="block text-xs font-bold uppercase tracking-wider text-cyan-400">
                         {slot.slotLabel}
                     </span>
                     {isAutoParent && (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-theme-primary/40 bg-theme-primary/15 px-2 py-0.5 text-xs font-bold text-theme-primary">
+                        <span className="inline-flex max-w-full items-center gap-1 rounded-md border border-theme-primary/40 bg-theme-primary/15 px-1 py-0.5 text-xs font-bold text-theme-primary">
                             <Link2 className="h-3.5 w-3.5" />
                             Auto-travado
                         </span>
@@ -102,7 +102,7 @@ export function LotterySlotCard({
             <div className="my-4 space-y-1.5">
                 <div
                     className={cn(
-                        "font-heading text-base sm:text-lg font-black leading-snug text-white transition-opacity duration-150",
+                        "font-heading text-sm @[150px]:text-base @[230px]:text-lg font-black leading-snug text-white transition-opacity duration-150",
                         isSpinning && !isLocked && "opacity-80 text-cyan-300",
                     )}
                 >
@@ -123,7 +123,7 @@ export function LotterySlotCard({
                     <Badge
                         key={tag}
                         variant="outline"
-                        className="border-white/15 bg-zinc-900/90 px-2.5 py-0.5 text-xs font-bold text-zinc-300"
+                        className="max-w-full whitespace-normal border-white/15 bg-zinc-900/90 px-2 py-0.5 text-xs font-bold text-zinc-300"
                     >
                         #{tag}
                     </Badge>

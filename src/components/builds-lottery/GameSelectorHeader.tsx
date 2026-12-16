@@ -2,10 +2,17 @@
 
 import { AlertTriangle, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import type { CatalogOverrideDTO } from "@/app/lib/builds-lottery-actions";
 import { cn } from "@/lib/utils";
 import type { GameLotteryCatalog, SupportedGameId } from "@/types/builds-lottery";
 
 interface GameSelectorHeaderProps {
+    override?: CatalogOverrideDTO;
+    canForceRefresh: boolean;
+    syncing: boolean;
+    notice?: string;
+    onVerify: (force: boolean) => void;
     catalogs: GameLotteryCatalog[];
     activeCatalog: GameLotteryCatalog;
     onSelectGame: (gameId: SupportedGameId) => void;
@@ -13,6 +20,11 @@ interface GameSelectorHeaderProps {
 }
 
 export function GameSelectorHeader({
+    override,
+    canForceRefresh,
+    syncing,
+    notice,
+    onVerify,
     catalogs,
     activeCatalog,
     onSelectGame,
@@ -24,7 +36,7 @@ export function GameSelectorHeader({
         <div className="space-y-4">
             {/* Game Selector: Horizontal scrollable on mobile, 5-column row on desktop */}
             <div
-                role="tablist"
+                role="group"
                 aria-label="Selecionar Action RPG"
                 className="flex gap-2.5 overflow-x-auto pb-2 lg:grid lg:grid-cols-5 lg:overflow-visible lg:pb-0 snap-x snap-mandatory"
             >
@@ -34,8 +46,7 @@ export function GameSelectorHeader({
                         <button
                             key={game.gameId}
                             type="button"
-                            role="tab"
-                            aria-selected={isActive}
+                            aria-pressed={isActive}
                             disabled={disabled}
                             onClick={() => onSelectGame(game.gameId)}
                             className={cn(
@@ -80,9 +91,40 @@ export function GameSelectorHeader({
                             </Badge>
                         </div>
                         <p className="text-sm text-zinc-300">
-                            Semente anti-meta gerada com respeito estrito às regras de classe, maestria e skills equipáveis do patch vigente.
+                            Confira as classes e habilidades disponíveis neste catálogo.
                         </p>
                     </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        disabled={disabled}
+                        onClick={() => onVerify(false)}
+                        className="h-auto min-h-[44px] whitespace-normal border-theme-primary/50 text-sm font-bold"
+                    >
+                        {syncing ? "Verificando…" : "Verificar Estado Atual do Jogo"}
+                    </Button>
+                    {canForceRefresh && override && (
+                        <Button type="button" variant="ghost" disabled={disabled} onClick={() => onVerify(true)} className="min-h-[44px] text-sm">
+                            Forçar atualização
+                        </Button>
+                    )}
+                </div>
+                <div role="status" className="mt-2 space-y-1 text-sm text-zinc-300 [overflow-wrap:anywhere]">
+                    {notice && <p className="font-bold text-white">{notice}</p>}
+                    {override && (
+                        <>
+                            <p>Verificado em {new Date(override.verifiedAt).toLocaleString("pt-BR", { timeZone: "UTC" })} UTC • Patch {patchMeta.patchVersion}</p>
+                            <p>{override.summary}</p>
+                            {override.sources.filter((src) => src.startsWith("https://")).map((src, index) => (
+                                <a key={src} href={src} target="_blank" rel="noopener noreferrer" className="mr-3 inline-flex min-h-[44px] items-center text-cyan-300 underline">
+                                    Fonte {index + 1}
+                                </a>
+                            ))}
+                        </>
+                    )}
                 </div>
 
                 {patchMeta.transitionNotice && (

@@ -82,6 +82,7 @@ model User {
   ownedDeals           UserOwnedDeal[]
   oracleRecommendation UserOracleRecommendation?
   savedBuilds             SavedBuild[]
+  verifiedCatalogs        LotteryCatalogOverride[]
   sentBuildChallenges     BuildChallenge[]           @relation("SentBuildChallenges")
   receivedBuildChallenges BuildChallenge[]           @relation("ReceivedBuildChallenges")
 
@@ -483,6 +484,27 @@ enum BuildChallengeStatus {
   ACCEPTED
   COMPLETED
   DECLINED
+}
+
+model LotteryCatalogOverride {
+  game_id           String    @id
+  patch_version     String?
+  season_label      String?
+  updated_at_label  String?
+  system_model      String?
+  catalog_json      Json?
+  change_summary    String?   @db.Text
+  grounding_sources String[]  @default([])
+  verified_by_id    String?
+  verified_by       User?     @relation(fields: [verified_by_id], references: [id], onDelete: SetNull)
+  verified_at       DateTime?
+  cooldown_until    DateTime?
+  retry_after       DateTime?
+  revision          Int       @default(0)
+  budget_day        String?
+  attempts          Int       @default(0)
+
+  @@map("lottery_catalog_overrides")
 }
 
 model SavedBuild {

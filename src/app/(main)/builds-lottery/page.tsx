@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { loadOverrides } from "@/services/builds-lottery-sync-service";
+import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 import { getActiveGuild } from "@/app/lib/guild-actions";
 import {
@@ -36,7 +38,13 @@ export default async function BuildsLotteryPage({ searchParams }: BuildsLotteryP
         sharedPreview?.snapshot.gameId ?? resolvedSearch.game,
     );
 
-    const activeGuild = isAuthenticated ? await getActiveGuild() : null;
+    const [activeGuild, overrides, viewer] = await Promise.all([
+        isAuthenticated ? getActiveGuild() : null,
+        loadOverrides(prisma.lotteryCatalogOverride),
+        session?.user?.id ? prisma.user.findUnique({
+            where: { id: session.user.id }, select: { role: true },
+        }).catch(() => null) : null,
+    ]);
 
     const [savedRes, challengesRes, members] = isAuthenticated
         ? await Promise.all([
@@ -51,9 +59,12 @@ export default async function BuildsLotteryPage({ searchParams }: BuildsLotteryP
           ];
 
     return (
-        <main className="w-full">
+        <div className="w-full">
             <div className="mx-auto max-w-[1920px] px-4 sm:px-6 py-6 md:px-8 lg:px-12">
                 <BuildsLotteryClient
+                    key={`${initialCatalog.gameId}:${sharedPreview?.shareCode ?? ""}:${session?.user?.id ?? ""}:${activeGuild?.id ?? ""}`}
+                    initialOverrides={overrides}
+                    canForceRefresh={viewer?.role === "GUILD_MASTER"}
                     initialGameId={initialCatalog.gameId}
                     isAuthenticated={isAuthenticated}
                     activeGuildId={activeGuild?.id ?? null}
@@ -66,6 +77,6 @@ export default async function BuildsLotteryPage({ searchParams }: BuildsLotteryP
                     sharedPreview={sharedPreview}
                 />
             </div>
-        </main>
+        </div>
     );
 }

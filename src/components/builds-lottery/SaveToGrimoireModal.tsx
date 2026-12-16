@@ -40,7 +40,7 @@ export function SaveToGrimoireModal({
     snapshot,
     onSaved,
 }: SaveToGrimoireModalProps) {
-    const defaultTitle = snapshot.slots.map((s) => s.nodeName).join(" / ");
+    const defaultTitle = snapshot.slots.map((s) => s.nodeName).join(" / ").slice(0, 90);
     const [customTitle, setCustomTitle] = useState(defaultTitle);
     const [characterName, setCharacterName] = useState(snapshot.characterName);
     const [status, setStatus] = useState<SavedBuildStatusValue>("THEORYCRAFTING");
@@ -61,9 +61,11 @@ export function SaveToGrimoireModal({
             status,
             externalUrl: externalUrl.trim() || null,
             notes: notes.trim() || null,
-        });
-
-        setSubmitting(false);
+        }).catch(() => null).finally(() => setSubmitting(false));
+        if (!res) {
+            setError("Não foi possível confirmar o salvamento. Confira o Grimório antes de tentar novamente.");
+            return;
+        }
         if (!res.success || !res.build) {
             setError(res.error || "Erro ao salvar build.");
             return;
@@ -91,7 +93,7 @@ export function SaveToGrimoireModal({
                         <Label htmlFor="grimoire-title" className="text-xs font-bold text-zinc-200">
                             Título da Build
                         </Label>
-                        <Input
+                        <Input className="min-h-[44px]"
                             id="grimoire-title"
                             value={customTitle}
                             onChange={(e) => setCustomTitle(e.target.value)}
@@ -105,7 +107,7 @@ export function SaveToGrimoireModal({
                             <Label htmlFor="grimoire-char" className="text-xs font-bold text-zinc-200">
                                 Nome do Personagem
                             </Label>
-                            <Input
+                            <Input className="min-h-[44px]"
                                 id="grimoire-char"
                                 value={characterName}
                                 onChange={(e) => setCharacterName(e.target.value)}
@@ -122,7 +124,7 @@ export function SaveToGrimoireModal({
                                 id="grimoire-status"
                                 value={status}
                                 onChange={(e) => setStatus(e.target.value as SavedBuildStatusValue)}
-                                className="h-9 w-full rounded-md border border-input bg-zinc-900 px-3 text-sm font-medium text-white focus:outline-none focus:ring-2 focus:ring-ring"
+                                className="min-h-[44px] w-full rounded-md border border-input bg-zinc-900 px-3 text-sm font-medium text-white focus:outline-none focus:ring-2 focus:ring-ring"
                             >
                                 {STATUS_OPTIONS.map((opt) => (
                                     <option key={opt.value} value={opt.value}>
@@ -137,7 +139,7 @@ export function SaveToGrimoireModal({
                         <Label htmlFor="grimoire-url" className="text-xs font-bold text-zinc-200">
                             Link Externo de Planner (opcional)
                         </Label>
-                        <Input
+                        <Input className="min-h-[44px]"
                             id="grimoire-url"
                             type="url"
                             placeholder="https://maxroll.gg/... ou https://www.lastepochtools.com/..."
@@ -148,7 +150,7 @@ export function SaveToGrimoireModal({
 
                     <div className="space-y-1.5">
                         <Label htmlFor="grimoire-notes" className="text-xs font-bold text-zinc-200">
-                            Notas de Theorycrafting (opcional)
+                            Notas pessoais (não aparecem no link público)
                         </Label>
                         <textarea
                             id="grimoire-notes"

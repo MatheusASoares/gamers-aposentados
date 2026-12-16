@@ -7,7 +7,7 @@ export const DIABLO_4_CATALOG: GameLotteryCatalog = {
     shortTitle: "Diablo IV",
     systemModel: "class-to-skill",
     patchMeta: {
-        patchVersion: "3.3.0-S16",
+        patchVersion: "3.3.1-S16",
         seasonLabel: "Season 16 • Season of Tyrael's Gambit",
         updatedAtLabel: "Atualizado em Dez/2026",
     },
@@ -173,19 +173,19 @@ export const DIABLO_4_CATALOG: GameLotteryCatalog = {
 
             // Paladin
             { id: "d4-skill-blessed-hammer", name: "Blessed Hammer", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["holy", "orbit", "spell"], isOffensiveBuildDefining: true, isActionEquipable: true },
-            { id: "d4-skill-fist-of-heavens", name: "Fist of the Heavens", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["holy", "lightning", "ranged"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-divine-lance", name: "Divine Lance", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["holy", "ranged"], isOffensiveBuildDefining: true, isActionEquipable: true },
             { id: "d4-skill-shield-bash", name: "Shield Bash", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["shield", "melee", "physical"], isOffensiveBuildDefining: true, isActionEquipable: true },
-            { id: "d4-skill-zeal", name: "Zeal", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["melee", "holy", "frenzy"], isOffensiveBuildDefining: true, isActionEquipable: true },
-            { id: "d4-skill-heavenly-nova", name: "Heavenly Nova", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["holy", "aoe", "fire"], isOffensiveBuildDefining: true, isActionEquipable: true },
-            { id: "d4-skill-aegis-sanctuary", name: "Aegis Sanctuary", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["defensive", "utility"], isOffensiveBuildDefining: false, isActionEquipable: true },
+            { id: "d4-skill-zeal", name: "Zeal", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["melee", "physical", "frenzy"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-blessed-shield", name: "Blessed Shield", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["holy", "shield"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-aegis", name: "Aegis", slotRole: "mainSkill", parentIds: ["d4-paladin"], tags: ["defensive", "utility"], isOffensiveBuildDefining: false, isActionEquipable: true },
 
             // Warlock
-            { id: "d4-skill-hellfire-bolt", name: "Hellfire Barrage", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["fire", "chaos", "projectile"], isOffensiveBuildDefining: true, isActionEquipable: true },
-            { id: "d4-skill-soul-rend", name: "Soul Rend", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["shadow", "dot", "channel"], isOffensiveBuildDefining: true, isActionEquipable: true },
-            { id: "d4-skill-abyssal-rift", name: "Abyssal Rift", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["occult", "aoe", "chaos"], isOffensiveBuildDefining: true, isActionEquipable: true },
-            { id: "d4-skill-demon-pact", name: "Summon Pit Fiend", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["minion", "fire", "occult"], isOffensiveBuildDefining: true, isActionEquipable: true },
-            { id: "d4-skill-entropy-nova", name: "Entropy Nova", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["shadow", "aoe", "dot"], isOffensiveBuildDefining: true, isActionEquipable: true },
-            { id: "d4-skill-demonic-ward", name: "Demonic Ward", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["curse", "defensive"], isOffensiveBuildDefining: false, isActionEquipable: true },
+            { id: "d4-skill-hell-fracture", name: "Hell Fracture", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["fire", "occult"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-dread-claws", name: "Dread Claws", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["shadow", "demonology"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-umbral-chains", name: "Umbral Chains", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["shadow", "occult"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-bombardment", name: "Bombardment", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["physical", "demonology"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-blazing-scream", name: "Blazing Scream", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["fire", "demonology"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "d4-skill-wall-of-agony", name: "Wall of Agony", slotRole: "mainSkill", parentIds: ["d4-warlock"], tags: ["defensive", "minion", "physical"], isOffensiveBuildDefining: false, isActionEquipable: true },
         ],
     },
     nameGeneratorPool: {

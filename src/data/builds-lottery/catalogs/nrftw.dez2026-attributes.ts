@@ -7,21 +7,21 @@ export const NRFTW_CATALOG: GameLotteryCatalog = {
     shortTitle: "No Rest for the Wicked",
     systemModel: "attribute-based",
     patchMeta: {
-        patchVersion: "0.9.x-dez2026",
-        seasonLabel: "Baseline Pré-Rework • Dez/2026",
+        patchVersion: "EA-2026-12-16",
+        seasonLabel: "Acesso antecipado • Atributos",
         updatedAtLabel: "Atualizado em Dez/2026",
         transitionNotice: {
             badgeText: "Transição Open Beta • 17/12/2026",
             description:
-                "Modelo baseado em atributos vigente até o lançamento das 24 classes. Builds salvas preservam este snapshot intacto.",
+                "A beta de classes por arma e Cerim Cores é separada da versão estável. Confira os requisitos da arma específica. Builds salvas mantêm o modelo original.",
             nextSystemModel: "class-based",
         },
     },
     plannerLinks: [
         {
             label: "Wicked Wiki",
-            domain: "norestforthewicked.wiki",
-            urlTemplate: "https://norestforthewicked.wiki.fextralife.com/",
+            domain: "nrftw.wiki.gg",
+            urlTemplate: "https://nrftw.wiki.gg/wiki/Weapons",
         },
     ],
     slots: [
@@ -41,14 +41,14 @@ export const NRFTW_CATALOG: GameLotteryCatalog = {
         },
         {
             slotKey: "runeElement",
-            label: "Elemento / Runa Principal",
+            label: "Afinidade de dano",
             slotRole: "mainSkill",
             dependsOnSlots: [],
             filterableInExclusions: true,
         },
         {
             slotKey: "armorWeight",
-            label: "Peso de Armadura",
+            label: "Carga de equipamento",
             slotRole: "armorWeight",
             dependsOnSlots: [],
             filterableInExclusions: true,
@@ -77,9 +77,9 @@ export const NRFTW_CATALOG: GameLotteryCatalog = {
             },
             {
                 id: "nrftw-wp-greathammer",
-                name: "Great Hammers & Maces",
+                name: "Great Hammers",
                 slotRole: "weaponCategory",
-                parentIds: ["nrftw-arch-pure-str", "nrftw-arch-str-fai"],
+                parentIds: ["nrftw-arch-pure-fai", "nrftw-arch-str-fai"],
                 tags: ["str", "2h", "stun"],
                 isOffensiveBuildDefining: true,
                 isActionEquipable: true,
@@ -104,7 +104,7 @@ export const NRFTW_CATALOG: GameLotteryCatalog = {
             },
             {
                 id: "nrftw-wp-bow",
-                name: "Bows & Ranged",
+                name: "Bows",
                 slotRole: "weaponCategory",
                 parentIds: ["nrftw-arch-pure-dex", "nrftw-arch-str-dex", "nrftw-arch-dex-int"],
                 tags: ["dex", "ranged"],
@@ -131,7 +131,7 @@ export const NRFTW_CATALOG: GameLotteryCatalog = {
             },
             {
                 id: "nrftw-wp-wand",
-                name: "Wands & Focus",
+                name: "Wands",
                 slotRole: "weaponCategory",
                 parentIds: ["nrftw-arch-pure-int", "nrftw-arch-int-fai", "nrftw-arch-dex-int"],
                 tags: ["int", "ranged", "1h"],
@@ -139,8 +139,8 @@ export const NRFTW_CATALOG: GameLotteryCatalog = {
                 isActionEquipable: true,
             },
             {
-                id: "nrftw-wp-censer-chime",
-                name: "Sacred Censers & Hammers",
+                id: "nrftw-wp-club-mace",
+                name: "Clubs & Maces",
                 slotRole: "weaponCategory",
                 parentIds: ["nrftw-arch-pure-fai", "nrftw-arch-str-fai", "nrftw-arch-int-fai"],
                 tags: ["fai", "holy", "melee"],
@@ -149,7 +149,7 @@ export const NRFTW_CATALOG: GameLotteryCatalog = {
             },
             {
                 id: "nrftw-wp-rapier-estoc",
-                name: "Rapiers & Estocs",
+                name: "Rapiers",
                 slotRole: "weaponCategory",
                 parentIds: ["nrftw-arch-pure-dex", "nrftw-arch-dex-int", "nrftw-arch-str-dex"],
                 tags: ["dex", "thrust", "crit"],

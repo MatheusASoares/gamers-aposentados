@@ -142,7 +142,7 @@ export function Sidebar({ className }: SidebarProps) {
                             <Button
                                 variant="ghost"
                                 className={cn(
-                                    "h-11 w-full justify-start gap-3 rounded-xl px-3 text-[11px] font-bold tracking-wide uppercase transition-all duration-300 overflow-hidden",
+                                    "h-11 w-full justify-start gap-3 rounded-xl px-3 text-xs font-bold tracking-wide uppercase transition-all duration-300 overflow-hidden",
                                     isActive("/builds-lottery")
                                         ? "border border-theme-primary bg-theme-primary/15 text-theme-primary theme-glow"
                                         : "text-zinc-500 hover:bg-zinc-800/40 hover:pl-4 hover:text-zinc-300",

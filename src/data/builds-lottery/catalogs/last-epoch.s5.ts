@@ -7,8 +7,8 @@ export const LAST_EPOCH_CATALOG: GameLotteryCatalog = {
     shortTitle: "Last Epoch",
     systemModel: "class-mastery-skill",
     patchMeta: {
-        patchVersion: "1.5.5-S5",
-        seasonLabel: "Season 5 • Patch 1.5.5+",
+        patchVersion: "1.5.6-S5",
+        seasonLabel: "Season 5 • Patch 1.5.6",
         updatedAtLabel: "Atualizado em Dez/2026",
     },
     plannerLinks: [
@@ -83,10 +83,12 @@ export const LAST_EPOCH_CATALOG: GameLotteryCatalog = {
             { id: "le-sk-erasing-strike", name: "Erasing Strike", slotRole: "mainSkill", parentIds: ["le-sentinel"], exclusiveParentId: "le-mas-void-knight", tags: ["void", "melee"], isOffensiveBuildDefining: true, isActionEquipable: true },
             { id: "le-sk-forge-strike", name: "Forge Strike", slotRole: "mainSkill", parentIds: ["le-sentinel"], exclusiveParentId: "le-mas-forge-guard", tags: ["fire", "minion", "melee"], isOffensiveBuildDefining: true, isActionEquipable: true },
             { id: "le-sk-judgment", name: "Judgement", slotRole: "mainSkill", parentIds: ["le-sentinel"], exclusiveParentId: "le-mas-paladin", tags: ["fire", "holy", "melee"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "le-sk-holy-aura", name: "Holy Aura", slotRole: "mainSkill", parentIds: ["le-sentinel"], exclusiveParentId: "le-mas-paladin", tags: ["holy", "utility"], isOffensiveBuildDefining: false, isActionEquipable: true },
             { id: "le-sk-rebuke", name: "Rebuke", slotRole: "mainSkill", parentIds: ["le-sentinel"], tags: ["defensive", "channel"], isOffensiveBuildDefining: false, isActionEquipable: true },
 
             // Mage (Base + Exclusivas)
             { id: "le-sk-glacier", name: "Glacier", slotRole: "mainSkill", parentIds: ["le-mage"], tags: ["cold", "aoe", "spell"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "le-sk-lightning-blast", name: "Lightning Blast", slotRole: "mainSkill", parentIds: ["le-mage"], tags: ["lightning", "spell"], isOffensiveBuildDefining: true, isActionEquipable: true },
             { id: "le-sk-meteor", name: "Meteor", slotRole: "mainSkill", parentIds: ["le-mage"], exclusiveParentId: "le-mas-sorcerer", tags: ["fire", "aoe", "spell"], isOffensiveBuildDefining: true, isActionEquipable: true },
             { id: "le-sk-shatter-strike", name: "Shatter Strike", slotRole: "mainSkill", parentIds: ["le-mage"], exclusiveParentId: "le-mas-spellblade", tags: ["cold", "melee"], isOffensiveBuildDefining: true, isActionEquipable: true },
             { id: "le-sk-runic-invocation", name: "Runic Invocation", slotRole: "mainSkill", parentIds: ["le-mage"], exclusiveParentId: "le-mas-runemaster", tags: ["elemental", "runic", "spell"], isOffensiveBuildDefining: true, isActionEquipable: true },
@@ -95,15 +97,19 @@ export const LAST_EPOCH_CATALOG: GameLotteryCatalog = {
             // Primalist (Base + Exclusivas)
             { id: "le-sk-swipe", name: "Swipe", slotRole: "mainSkill", parentIds: ["le-primalist"], tags: ["melee", "physical"], isOffensiveBuildDefining: true, isActionEquipable: true },
             { id: "le-sk-summon-raptor", name: "Summon Raptor", slotRole: "mainSkill", parentIds: ["le-primalist"], exclusiveParentId: "le-mas-beastmaster", tags: ["companion", "bleed"], isOffensiveBuildDefining: true, isActionEquipable: true },
-            { id: "le-sk-avalanche", name: "Avalanche", slotRole: "mainSkill", parentIds: ["le-primalist"], exclusiveParentId: "le-mas-shaman", tags: ["cold", "channel", "spell"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "le-sk-avalanche", name: "Avalanche", slotRole: "mainSkill", parentIds: ["le-primalist"], exclusiveParentId: "le-mas-shaman", tags: ["cold", "spell"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "le-sk-summon-storm-totem", name: "Summon Storm Totem", slotRole: "mainSkill", parentIds: ["le-primalist"], exclusiveParentId: "le-mas-shaman", tags: ["lightning", "totem"], isOffensiveBuildDefining: true, isActionEquipable: true },
             { id: "le-sk-werebear-form", name: "Werebear Form", slotRole: "mainSkill", parentIds: ["le-primalist"], exclusiveParentId: "le-mas-druid", tags: ["shapeshift", "melee"], isOffensiveBuildDefining: true, isActionEquipable: true },
             { id: "le-sk-maelstrom", name: "Maelstrom", slotRole: "mainSkill", parentIds: ["le-primalist"], tags: ["cold", "utility"], isOffensiveBuildDefining: false, isActionEquipable: true },
 
             // Rogue (Base + Exclusivas)
             { id: "le-sk-flurry", name: "Flurry", slotRole: "mainSkill", parentIds: ["le-rogue"], tags: ["melee", "bow", "physical"], isOffensiveBuildDefining: true, isActionEquipable: true },
-            { id: "le-sk-shadow-cascade", name: "Shadow Cascade", slotRole: "mainSkill", parentIds: ["le-rogue"], exclusiveParentId: "le-mas-bladedancer", tags: ["shadow", "melee"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "le-sk-shadow-cascade", name: "Shadow Cascade", slotRole: "mainSkill", parentIds: ["le-rogue"], description: "Requer 5 pontos em Bladedancer, sem exigir a especialização.", tags: ["shadow", "melee"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "le-sk-dancing-strikes", name: "Dancing Strikes", slotRole: "mainSkill", parentIds: ["le-rogue"], exclusiveParentId: "le-mas-bladedancer", tags: ["melee", "physical"], isOffensiveBuildDefining: true, isActionEquipable: true },
             { id: "le-sk-hail-of-arrows", name: "Hail of Arrows", slotRole: "mainSkill", parentIds: ["le-rogue"], exclusiveParentId: "le-mas-marksman", tags: ["bow", "dot", "aoe"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "le-sk-detonating-arrow", name: "Detonating Arrow", slotRole: "mainSkill", parentIds: ["le-rogue"], exclusiveParentId: "le-mas-marksman", tags: ["bow", "lightning"], isOffensiveBuildDefining: true, isActionEquipable: true },
             { id: "le-sk-dive-bomb", name: "Dive Bomb", slotRole: "mainSkill", parentIds: ["le-rogue"], exclusiveParentId: "le-mas-falconer", tags: ["minion", "aoe", "physical"], isOffensiveBuildDefining: true, isActionEquipable: true },
+            { id: "le-sk-falconry", name: "Falconry", slotRole: "mainSkill", parentIds: ["le-rogue"], exclusiveParentId: "le-mas-falconer", tags: ["minion", "physical"], isOffensiveBuildDefining: true, isActionEquipable: true },
             { id: "le-sk-smoke-bomb", name: "Smoke Bomb", slotRole: "mainSkill", parentIds: ["le-rogue"], tags: ["defensive", "utility"], isOffensiveBuildDefining: false, isActionEquipable: true },
 
             // Acolyte (Base + Exclusivas)

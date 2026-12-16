@@ -94,45 +94,146 @@ function isNodeEligibleForContext(
     return true;
 }
 
-function enumerateValidCombinations(
+
+// Only keep assigned parents still needed by a later constraint. Independent
+// branches then share a suffix instead of allocating every complete build.
+interface Pool {
+    count: number;
+    edges: { node: CatalogNode; next: Pool }[];
+}
+
+function buildPool(
     catalog: GameLotteryCatalog,
     currentSlots: Record<string, RolledSlotEntry>,
     locks: LotteryLockMap,
     filters: LotteryFilterState,
-    maxCap = 5000,
-): Array<Record<string, CatalogNode>> {
-    const results: Array<Record<string, CatalogNode>> = [];
-    const slotDefs = catalog.slots;
-
-    function backtrack(slotIndex: number, assigned: Record<string, CatalogNode>) {
-        if (results.length >= maxCap) return;
-
-        if (slotIndex >= slotDefs.length) {
-            results.push({ ...assigned });
-            return;
+    target?: string,
+): Pool {
+    const { slots, gameId } = catalog;
+    const assigned: Record<string, CatalogNode> = {};
+    const variable = new Set([target]);
+    const levels = slots.map((slot) => {
+        const parents = [...slot.dependsOnSlots];
+        if (gameId === "last-epoch" && slot.slotKey === "mainSkill") parents.push("mastery");
+        if (gameId === "poe-2" && filters.respectClassAffinity && slot.slotKey === "weaponCategory") {
+            parents.push("class");
         }
+        if (parents.some((parent) => variable.has(parent))) variable.add(slot.slotKey);
+        // A distinct sibling constrains the choice but must never be rerolled.
+        if (slot.distinctFromSlot) parents.push(slot.distinctFromSlot);
+        return { parents, cache: new Map<string, Pool>() };
+    });
+    const contexts = levels.map((_, i) =>
+        [...new Set(levels.slice(i).flatMap((level) => level.parents))],
+    );
+    const leaf: Pool = { count: 1, edges: [] };
 
-        const slotDef = slotDefs[slotIndex];
-        const candidates = catalog.nodesBySlot[slotDef.slotKey] ?? [];
+    function visit(i: number): Pool {
+        if (i === slots.length) return leaf;
+        const key = JSON.stringify(contexts[i].map((parent) => assigned[parent]?.id));
+        const cache = levels[i].cache;
+        const cached = cache.get(key);
+        if (cached) return cached;
 
-        for (const node of candidates) {
-            if (isNodeEligibleForContext(catalog, slotDef, node, assigned, currentSlots, locks, filters)) {
-                assigned[slotDef.slotKey] = node;
-                backtrack(slotIndex + 1, assigned);
-                delete assigned[slotDef.slotKey];
-                if (results.length >= maxCap) return;
+        const slot = slots[i];
+        const { slotKey } = slot;
+        const previousId = currentSlots[slotKey]?.nodeId;
+        const pool: Pool = { count: 0, edges: [] };
+        for (const node of catalog.nodesBySlot[slotKey]) {
+            if (target && previousId) {
+                if (target === slotKey && node.id === previousId) continue;
+                if (!variable.has(slotKey) && node.id !== previousId) continue;
+            }
+            if (!isNodeEligibleForContext(catalog, slot, node, assigned, currentSlots, locks, filters)) continue;
+            assigned[slotKey] = node;
+            const next = visit(i + 1);
+            delete assigned[slotKey];
+            if (!next.count) continue;
+            if (target && node.id === previousId) {
+                // A compatible descendant always wins over any replacements.
+                pool.edges = [{ node, next }];
+                pool.count = next.count;
+                break;
+            }
+            pool.edges.push({ node, next });
+            pool.count += next.count;
+        }
+        cache.set(key, pool);
+        return pool;
+    }
+    return visit(0);
+}
+
+export function getEligibleNodesBySlot(
+    catalog: GameLotteryCatalog,
+    currentSlots: Record<string, RolledSlotEntry>,
+    locks: LotteryLockMap,
+    filters: LotteryFilterState,
+): Record<string, CatalogNode[]> {
+    let level = new Set([buildPool(catalog, currentSlots, locks, filters)]);
+    return Object.fromEntries(catalog.slots.map(({ slotKey }) => {
+        const nodes = new Set<CatalogNode>();
+        const children = new Set<Pool>();
+        for (const pool of level) {
+            for (const { node, next } of pool.edges) {
+                nodes.add(node);
+                children.add(next);
             }
         }
-    }
+        level = children;
+        return [slotKey, Array.from(nodes)];
+    }));
+}
 
-    backtrack(0, {});
-    return results;
+// Each complete path owns exactly one rank, irrespective of branch sizes.
+function fingerprintRank(pool: Pool, slots: SlotDefinition[], fingerprint: string) {
+    const parts = fingerprint.split("|");
+    if (parts.length !== slots.length) return -1;
+    let rank = 0;
+    for (const [i, slot] of slots.entries()) {
+        const match = pool.edges.find(({ node, next }) => {
+            if (parts[i] === slot.slotKey + ":" + node.id) return true;
+            rank += next.count;
+            return false;
+        });
+        if (!match) return -1;
+        pool = match.next;
+    }
+    return rank;
+}
+
+function sample(pool: Pool, slots: SlotDefinition[], rng: () => number, previous?: string | null) {
+    const skip = previous && pool.count > 1 ? fingerprintRank(pool, slots, previous) : -1;
+    let rank = Math.floor(rng() * (pool.count - Number(skip >= 0)));
+    if (skip >= 0 && rank >= skip) rank++;
+    const entries = slots.map((slot) => {
+        for (const { node, next } of pool.edges) {
+            if (rank < next.count) {
+                pool = next;
+                return toRolledSlotEntry(slot, node);
+            }
+            rank -= next.count;
+        }
+        throw new RangeError("O gerador deve retornar um número em [0, 1).");
+    });
+    return { slotsArray: entries, slotsByKey: Object.fromEntries(entries.map(s => [s.slotKey, s])) };
 }
 
 function diagnoseUnviablePool(
     catalog: GameLotteryCatalog,
+    currentSlots: Record<string, RolledSlotEntry>,
+    locks: LotteryLockMap,
     filters: LotteryFilterState,
 ): { reason: string; blockingSlotKey?: string } {
+    for (const { slotKey, label } of catalog.slots) {
+        const entry = currentSlots[slotKey];
+        if (locks[slotKey]?.locked && entry && filters.excludedNodeIds.includes(entry.nodeId)) {
+            return {
+                blockingSlotKey: slotKey,
+                reason: 'Destrave "' + entry.nodeName + '" em ' + label + ' ou remova a exclusão nos filtros.',
+            };
+        }
+    }
     for (const slotDef of catalog.slots) {
         const nodes = catalog.nodesBySlot[slotDef.slotKey] ?? [];
         const afterExclusion = nodes.filter((n) => !filters.excludedNodeIds.includes(n.id));
@@ -164,10 +265,10 @@ export function checkPoolViability(
     locks: LotteryLockMap,
     filters: LotteryFilterState,
 ): PoolViabilityResult {
-    const combinations = enumerateValidCombinations(catalog, currentSlots, locks, filters);
+    const pool = buildPool(catalog, currentSlots, locks, filters);
 
-    if (combinations.length === 0) {
-        const diag = diagnoseUnviablePool(catalog, filters);
+    if (pool.count === 0) {
+        const diag = diagnoseUnviablePool(catalog, currentSlots, locks, filters);
         return {
             isViable: false,
             totalCombinations: 0,
@@ -178,7 +279,7 @@ export function checkPoolViability(
 
     return {
         isViable: true,
-        totalCombinations: combinations.length,
+        totalCombinations: pool.count,
     };
 }
 
@@ -222,10 +323,10 @@ export function rollFullBuild(
     options: RollBuildOptions = {},
 ): RollBuildResult | RollBuildError {
     const rng = options.rng ?? Math.random;
-    const combinations = enumerateValidCombinations(catalog, currentSlots, locks, filters);
+    const pool = buildPool(catalog, currentSlots, locks, filters);
 
-    if (combinations.length === 0) {
-        const diag = diagnoseUnviablePool(catalog, filters);
+    if (pool.count === 0) {
+        const diag = diagnoseUnviablePool(catalog, currentSlots, locks, filters);
         return {
             ok: false,
             reason: diag.reason,
@@ -233,28 +334,7 @@ export function rollFullBuild(
         };
     }
 
-    let candidatePool = combinations;
-    if (options.lastFingerprint && combinations.length > 1) {
-        const nonRepeating = combinations.filter((combo) => {
-            const fp = catalog.slots.map((s) => `${s.slotKey}:${combo[s.slotKey].id}`).join("|");
-            return fp !== options.lastFingerprint;
-        });
-        if (nonRepeating.length > 0) {
-            candidatePool = nonRepeating;
-        }
-    }
-
-    const pickedIndex = Math.floor(rng() * candidatePool.length);
-    const pickedCombo = candidatePool[pickedIndex];
-
-    const slotsArray: RolledSlotEntry[] = [];
-    const slotsByKey: Record<string, RolledSlotEntry> = {};
-
-    for (const slotDef of catalog.slots) {
-        const entry = toRolledSlotEntry(slotDef, pickedCombo[slotDef.slotKey]);
-        slotsArray.push(entry);
-        slotsByKey[slotDef.slotKey] = entry;
-    }
+    const { slotsArray, slotsByKey } = sample(pool, catalog.slots, rng, options.lastFingerprint);
 
     const chaosModifier: ChaosModifier | null =
         options.chaosEnabled && catalog.chaosModifiers.length > 0
@@ -268,7 +348,7 @@ export function rollFullBuild(
         ok: true,
         snapshot,
         slotsByKey,
-        totalCombinations: combinations.length,
+        totalCombinations: pool.count,
     };
 }
 
@@ -278,7 +358,7 @@ export function rerollSingleSlot(
     currentSlots: Record<string, RolledSlotEntry>,
     locks: LotteryLockMap,
     filters: LotteryFilterState,
-    options: { chaosModifier?: ChaosModifier | null; rng?: () => number } = {},
+    options: { characterName?: string; chaosModifier?: ChaosModifier | null; rng?: () => number } = {},
 ): RollBuildResult | RollBuildError {
     const rng = options.rng ?? Math.random;
 
@@ -290,51 +370,19 @@ export function rerollSingleSlot(
         };
     }
 
-    // Build temporary locks that hold all OTHER slots steady so only targetSlotKey (and invalid children if any) can vary
-    const tempLocks: LotteryLockMap = {};
-    let targetSeen = false;
-    for (const slotDef of catalog.slots) {
-        if (slotDef.slotKey === targetSlotKey) {
-            targetSeen = true;
-            continue;
-        }
-        // Keep upstream or independent slots locked to current values; downstream slots locked only if user locked them
-        if (!targetSeen || locks[slotDef.slotKey]?.locked) {
-            if (currentSlots[slotDef.slotKey]) {
-                tempLocks[slotDef.slotKey] = { locked: true, reason: "manual" };
-            }
-        }
+    if (!catalog.slots.some(slot => slot.slotKey === targetSlotKey)) {
+        return { ok: false, reason: "Slot inválido.", blockingSlotKey: targetSlotKey };
     }
-
-    const combinations = enumerateValidCombinations(catalog, currentSlots, tempLocks, filters);
-    if (combinations.length === 0) {
+    const pool = buildPool(catalog, currentSlots, locks, filters, targetSlotKey);
+    if (!pool.count) {
         return {
             ok: false,
             reason: "Não há outras opções compatíveis para este slot com os filtros atuais.",
             blockingSlotKey: targetSlotKey,
         };
     }
-
-    const currentNodeId = currentSlots[targetSlotKey]?.nodeId;
-    let candidatePool = combinations;
-    if (currentNodeId && combinations.length > 1) {
-        const different = combinations.filter((c) => c[targetSlotKey]?.id !== currentNodeId);
-        if (different.length > 0) {
-            candidatePool = different;
-        }
-    }
-
-    const pickedCombo = candidatePool[Math.floor(rng() * candidatePool.length)];
-    const slotsArray: RolledSlotEntry[] = [];
-    const slotsByKey: Record<string, RolledSlotEntry> = {};
-
-    for (const slotDef of catalog.slots) {
-        const entry = toRolledSlotEntry(slotDef, pickedCombo[slotDef.slotKey]);
-        slotsArray.push(entry);
-        slotsByKey[slotDef.slotKey] = entry;
-    }
-
-    const characterName = generateThematicCharacterName(catalog, slotsArray, rng);
+    const { slotsArray, slotsByKey } = sample(pool, catalog.slots, rng);
+    const characterName = options.characterName ?? generateThematicCharacterName(catalog, slotsArray, rng);
     const snapshot = buildRollSnapshot(
         catalog,
         slotsArray,
@@ -346,7 +394,7 @@ export function rerollSingleSlot(
         ok: true,
         snapshot,
         slotsByKey,
-        totalCombinations: combinations.length,
+        totalCombinations: pool.count,
     };
 }
 

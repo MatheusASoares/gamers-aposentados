@@ -1,6 +1,7 @@
 "use client";
 
 import { History, RotateCcw, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -19,6 +20,7 @@ export function SessionHistoryDrawer({
     onRestore,
     onClear,
 }: SessionHistoryDrawerProps) {
+    const [expanded, setExpanded] = useState(false);
     return (
         <aside className="glass-card rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
@@ -34,7 +36,7 @@ export function SessionHistoryDrawer({
                         variant="ghost"
                         size="sm"
                         onClick={onClear}
-                        className="px-3 py-1.5 text-xs font-bold text-zinc-400 hover:text-red-400"
+                        className="min-h-[44px] px-3 py-1.5 text-xs font-bold text-zinc-400 hover:text-red-400"
                     >
                         <Trash2 className="mr-1.5 h-3.5 w-3.5" />
                         Limpar
@@ -42,6 +44,17 @@ export function SessionHistoryDrawer({
                 )}
             </div>
 
+            <Button
+                type="button"
+                className="min-h-[44px] w-full xl:hidden"
+                variant="outline"
+                aria-expanded={expanded}
+                aria-controls="lottery-history"
+                onClick={() => setExpanded(!expanded)}
+            >
+                {expanded ? "Recolher histórico" : "Mostrar histórico"}
+            </Button>
+            <div id="lottery-history" className={expanded ? "block" : "hidden xl:block"}>
             {items.length === 0 ? (
                 <p className="text-xs font-medium text-zinc-400 py-4 text-center">
                     Seus últimos 10 sorteios nesta sessão aparecerão aqui para comparação e restauração rápida.
@@ -92,7 +105,7 @@ export function SessionHistoryDrawer({
                                         size="sm"
                                         variant="outline"
                                         onClick={() => onRestore(item.snapshot)}
-                                        className="shrink-0 gap-1.5 border-white/15 bg-zinc-950 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:border-theme-primary hover:text-white"
+                                        className="min-h-[44px] shrink-0 gap-1.5 border-white/15 bg-zinc-950 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:border-theme-primary hover:text-white"
                                     >
                                         <RotateCcw className="h-3.5 w-3.5" />
                                         Restaurar
@@ -103,6 +116,7 @@ export function SessionHistoryDrawer({
                     })}
                 </div>
             )}
+            </div>
         </aside>
     );
 }

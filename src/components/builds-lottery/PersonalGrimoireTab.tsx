@@ -72,6 +72,7 @@ export function PersonalGrimoireTab({
     const [editUrl, setEditUrl] = useState("");
     const [editNotes, setEditNotes] = useState("");
     const [busyId, setBusyId] = useState<string | null>(null);
+    const [error, setError] = useState("");
 
     if (!isAuthenticated) {
         return (
@@ -124,31 +125,44 @@ export function PersonalGrimoireTab({
 
     const saveEdit = async (id: string) => {
         setBusyId(id);
-        const res = await updateSavedBuild({
-            id,
-            customTitle: editTitle,
-            status: editStatus,
-            externalUrl: editUrl.trim() || null,
-            notes: editNotes.trim() || null,
-        });
-        setBusyId(null);
-        if (res.success && res.build) {
+        setError("");
+        try {
+            const res = await updateSavedBuild({
+                id,
+                customTitle: editTitle,
+                status: editStatus,
+                externalUrl: editUrl.trim() || null,
+                notes: editNotes.trim() || null,
+            });
+            if (!res.success) return setError(res.error);
+            if (!res.build) return setError("Não foi possível ler a build atualizada.");
             onUpdateBuild(res.build);
             setEditingId(null);
+        } catch {
+            setError("Não foi possível confirmar a edição. Confira sua conexão.");
+        } finally {
+            setBusyId(null);
         }
     };
 
     const handleDelete = async (id: string) => {
+        if (!window.confirm("Excluir esta build do Grimório? Essa ação é permanente.")) return;
         setBusyId(id);
-        const res = await deleteSavedBuild(id);
-        setBusyId(null);
-        if (res.success) {
+        setError("");
+        try {
+            const res = await deleteSavedBuild(id);
+            if (!res.success) return setError(res.error);
             onRemoveBuild(id);
+        } catch {
+            setError("Não foi possível confirmar a remoção. Confira sua conexão.");
+        } finally {
+            setBusyId(null);
         }
     };
 
     return (
         <div className="space-y-4">
+            {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
             {/* Status Filter Bar */}
             <div className="flex flex-wrap items-center gap-2">
                 {(["ALL", "THEORYCRAFTING", "PLAYING", "COMPLETED", "DROPPED"] as const).map(
@@ -156,7 +170,7 @@ export function PersonalGrimoireTab({
                         <button
                             key={st}
                             type="button"
-                            onClick={() => setStatusFilter(st)}
+                            aria-pressed={statusFilter === st} onClick={() => setStatusFilter(st)}
                             className={cn(
                                 "rounded-xl border px-3.5 py-2 text-xs font-bold transition-all min-h-[44px]",
                                 statusFilter === st
@@ -278,20 +292,20 @@ export function PersonalGrimoireTab({
 
                                 {isEditing ? (
                                     <div className="space-y-3 rounded-xl border border-theme-primary/40 bg-zinc-900/90 p-3">
-                                        <Input
+                                        <Input aria-label="Título" className="min-h-[44px]"
                                             value={editTitle}
                                             onChange={(e) => setEditTitle(e.target.value)}
                                             placeholder="Título"
                                         />
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                            <select
+                                            <select aria-label="Status da build"
                                                 value={editStatus}
                                                 onChange={(e) =>
                                                     setEditStatus(
                                                         e.target.value as SavedBuildStatusValue,
                                                     )
                                                 }
-                                                className="h-9 rounded-md border border-input bg-zinc-950 px-3 text-sm text-white"
+                                                className="min-h-[44px] rounded-md border border-input bg-zinc-950 px-3 text-sm text-white"
                                             >
                                                 {Object.entries(STATUS_META).map(([k, v]) => (
                                                     <option key={k} value={k}>
@@ -299,14 +313,14 @@ export function PersonalGrimoireTab({
                                                     </option>
                                                 ))}
                                             </select>
-                                            <Input
+                                            <Input aria-label="URL do planner" className="min-h-[44px]"
                                                 type="url"
                                                 value={editUrl}
                                                 onChange={(e) => setEditUrl(e.target.value)}
                                                 placeholder="URL do planner"
                                             />
                                         </div>
-                                        <textarea
+                                        <textarea aria-label="Notas da build"
                                             rows={2}
                                             value={editNotes}
                                             onChange={(e) => setEditNotes(e.target.value)}
@@ -319,7 +333,7 @@ export function PersonalGrimoireTab({
                                                 size="sm"
                                                 variant="ghost"
                                                 onClick={() => setEditingId(null)}
-                                                className="px-3 py-1.5 text-xs font-bold"
+                                                className="min-h-[44px] px-3 py-1.5 text-xs font-bold"
                                             >
                                                 Cancelar
                                             </Button>
@@ -328,7 +342,7 @@ export function PersonalGrimoireTab({
                                                 size="sm"
                                                 disabled={busyId === build.id}
                                                 onClick={() => saveEdit(build.id)}
-                                                className="bg-theme-primary px-3.5 py-1.5 text-xs font-bold text-white"
+                                                className="min-h-[44px] bg-theme-primary px-3.5 py-1.5 text-xs font-bold text-white"
                                             >
                                                 <Check className="mr-1.5 h-3.5 w-3.5" />
                                                 Salvar
@@ -347,7 +361,7 @@ export function PersonalGrimoireTab({
                                                 href={build.externalUrl}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
-                                                className="inline-flex items-center gap-1.5 text-xs font-bold text-cyan-300 hover:underline"
+                                                className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-bold text-cyan-300 hover:underline"
                                             >
                                                 <ExternalLink className="h-3.5 w-3.5" />
                                                 Abrir link externo do planner
