@@ -1,5 +1,3 @@
-import { RANDOMIZER_PLAYER_EMAILS } from "./randomizer-players";
-
 export type UserRole = "GUILD_MASTER" | "MEMBER";
 
 export interface UserPermissionContext {
@@ -9,19 +7,11 @@ export interface UserPermissionContext {
 }
 
 /**
- * Checks if a user has the GUILD_MASTER role (Matheus & Lucas).
- * Fallback to email list for backwards compatibility / local dev.
+ * Checks if a user has the GUILD_MASTER role.
+ * Uses the database-backed role as the single authoritative source of truth.
  */
 export function isGuildMaster(user: UserPermissionContext | null | undefined): boolean {
-    if (!user) return false;
-    if (user.role === "GUILD_MASTER") return true;
-    if (user.email) {
-        const lower = user.email.toLowerCase();
-        if (RANDOMIZER_PLAYER_EMAILS.includes(lower)) return true;
-        const isTestEnv = process.env.NODE_ENV !== "production";
-        if (isTestEnv && lower.endsWith("@test.com")) return true;
-    }
-    return false;
+    return user?.role === "GUILD_MASTER";
 }
 
 /**

@@ -6,6 +6,7 @@ export default NextAuth(authConfig).auth;
 export const config = {
     // https://nextjs.org/docs/app/building-your-application/routing/middleware#matcher
     matcher: [
-        "/((?!_next/static|_next/image|favicon\\.ico|site\\.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|webmanifest|webm|mp4)$).*)",
+        "/api/:path*",
+        "/((?!_next/static(?:/|$)|_next/image(?:/|$)|favicon\\.ico$|site\\.webmanifest$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|webmanifest|webm|mp4)$).*)",
     ],
 };

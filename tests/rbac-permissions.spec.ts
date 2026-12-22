@@ -4,11 +4,15 @@ import { isGuildMaster } from "../src/lib/permissions";
 import { RANDOMIZER_PLAYER_EMAILS } from "../src/lib/randomizer-players";
 
 test.describe("RBAC Permissions and Roles Suite", () => {
-    test("Guild Masters (Matheus & Lucas) are properly recognized as GUILD_MASTER", () => {
+    test("Guild Masters require authoritative GUILD_MASTER role regardless of email", () => {
         for (const email of RANDOMIZER_PLAYER_EMAILS) {
             expect(isGuildMaster({ email, role: "GUILD_MASTER" })).toBe(true);
-            expect(isGuildMaster({ email })).toBe(true);
+            expect(isGuildMaster({ email, role: "MEMBER" })).toBe(false);
+            expect(isGuildMaster({ email })).toBe(false);
         }
+
+        expect(isGuildMaster(null)).toBe(false);
+        expect(isGuildMaster(undefined)).toBe(false);
     });
 
     test("New Member is recognized as MEMBER and NOT Guild Master", () => {
@@ -37,23 +41,47 @@ test.describe("RBAC Permissions and Roles Suite", () => {
         await prisma.user.delete({ where: { id: newUser.id } });
     });
 
-    test("Security: @test.com email does NOT grant Guild Master in production environment", () => {
+    test("Security: @test.com email never grants Guild Master in any environment", () => {
         const originalEnv = process.env.NODE_ENV;
+        const envs: Array<string | undefined> = [
+            "production",
+            "staging",
+            "development",
+            "test",
+            undefined,
+        ];
+
         try {
+            for (const env of envs) {
+                if (env === undefined) {
+                    delete (process.env as { NODE_ENV?: string }).NODE_ENV;
+                } else {
+                    (process.env as { NODE_ENV?: string }).NODE_ENV = env;
+                }
+
+                const attackerUser = {
+                    id: "attacker-id",
+                    email: "attacker@test.com",
+                    role: "MEMBER" as const,
+                };
+
+                expect(isGuildMaster(attackerUser)).toBe(false);
+                expect(isGuildMaster({ email: "attacker@test.com" })).toBe(false);
+            }
+
             (process.env as { NODE_ENV?: string }).NODE_ENV = "production";
-            
-            const attackerUser = {
-                id: "attacker-id",
-                email: "attacker@test.com",
-                role: "MEMBER" as const,
-            };
 
-            expect(isGuildMaster(attackerUser)).toBe(false);
-            expect(isGuildMaster({ email: "attacker@test.com" })).toBe(false);
-
-            // Official Guild Masters must still have access in production
-            expect(isGuildMaster({ email: "matheus31also@gmail.com" })).toBe(true);
-            expect(isGuildMaster({ email: "lucasedu17gomes@gmail.com" })).toBe(true);
+            // Official emails only have access when role is explicitly GUILD_MASTER
+            expect(
+                isGuildMaster({ email: "matheus31also@gmail.com", role: "GUILD_MASTER" }),
+            ).toBe(true);
+            expect(
+                isGuildMaster({ email: "lucasedu17gomes@gmail.com", role: "GUILD_MASTER" }),
+            ).toBe(true);
+            expect(isGuildMaster({ email: "matheus31also@gmail.com" })).toBe(false);
+            expect(isGuildMaster({ email: "lucasedu17gomes@gmail.com", role: "MEMBER" })).toBe(
+                false,
+            );
         } finally {
             if (originalEnv === undefined) {
                 delete (process.env as { NODE_ENV?: string }).NODE_ENV;

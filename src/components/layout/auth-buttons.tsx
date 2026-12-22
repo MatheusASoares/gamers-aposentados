@@ -28,19 +28,29 @@ export function AuthButtons({ user }: AuthButtonsProps) {
     const [loginOpen, setLoginOpen] = useState(false);
     const [registerOpen, setRegisterOpen] = useState(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const [loginNotice, setLoginNotice] = useState<string | null>(null);
 
     // Use the live session image & frame so it updates instantly after equipping
     const { data: session } = useSession();
     const liveImage = session?.user?.image ?? user?.image;
     const equippedFrame = session?.user?.equipped_frame ?? user?.equipped_frame ?? null;
 
-    const openLogin = () => {
+    const handleLoginOpenChange = (nextOpen: boolean) => {
+        setLoginOpen(nextOpen);
+        if (!nextOpen) {
+            setLoginNotice(null);
+        }
+    };
+
+    const openLogin = (notice: string | null = null) => {
         setRegisterOpen(false);
+        setLoginNotice(notice);
         setLoginOpen(true);
     };
 
     const openRegister = () => {
         setLoginOpen(false);
+        setLoginNotice(null);
         setRegisterOpen(true);
     };
 
@@ -117,20 +127,22 @@ export function AuthButtons({ user }: AuthButtonsProps) {
 
     return (
         <>
-            <Button onClick={() => setLoginOpen(true)} className="font-semibold">
+            <Button onClick={() => openLogin()} className="font-semibold">
                 Entrar
             </Button>
 
             <LoginModal
                 open={loginOpen}
-                onOpenChange={setLoginOpen}
+                onOpenChange={handleLoginOpenChange}
                 onSwitchToRegister={openRegister}
+                notice={loginNotice}
             />
 
             <RegisterModal
                 open={registerOpen}
                 onOpenChange={setRegisterOpen}
-                onSwitchToLogin={openLogin}
+                onSwitchToLogin={() => openLogin()}
+                onRegistrationSuccess={(message) => openLogin(message)}
             />
         </>
     );

@@ -111,38 +111,68 @@ export const uploadRateLimiter = new InMemoryRateLimiter();
  */
 export const dealsRefreshRateLimiter = new InMemoryRateLimiter();
 
+const FALLBACK_CLIENT_IP = "unknown";
+const CLIENT_IP_PATTERN = /^[0-9a-fA-F:.]{2,45}$/;
+
+function normalizeIpCandidate(value?: string | null): string | null {
+    const trimmed = value?.trim();
+    if (!trimmed) return null;
+    return CLIENT_IP_PATTERN.test(trimmed) ? trimmed : null;
+}
+
 /**
- * Extrai o IP do cliente a partir dos cabeçalhos do Next.js de forma resiliente contra spoofing.
+ * Extrai o IP do cliente a partir de um objeto Headers de forma resiliente contra spoofing
+ * e com fallback determinístico ("unknown") quando não há headers de proxy válidos.
  */
-export async function getClientIp(): Promise<string> {
+export function getClientIpFromHeaders(headerList?: Pick<Headers, "get"> | null): string {
+    if (!headerList) {
+        return FALLBACK_CLIENT_IP;
+    }
+
+    const vercelForwardedFor = headerList.get("x-vercel-forwarded-for");
+    if (vercelForwardedFor) {
+        const candidate = normalizeIpCandidate(vercelForwardedFor.split(",")[0]);
+        if (candidate) return candidate;
+    }
+
+    const cfConnectingIp = normalizeIpCandidate(headerList.get("cf-connecting-ip"));
+    if (cfConnectingIp) {
+        return cfConnectingIp;
+    }
+
+    const realIp = normalizeIpCandidate(headerList.get("x-real-ip"));
+    if (realIp) {
+        return realIp;
+    }
+
+    const forwardedFor = headerList.get("x-forwarded-for");
+    if (forwardedFor) {
+        const parts = forwardedFor
+            .split(",")
+            .map((p) => p.trim())
+            .filter(Boolean);
+        for (let i = parts.length - 1; i >= 0; i--) {
+            const candidate = normalizeIpCandidate(parts[i]);
+            if (candidate) return candidate;
+        }
+    }
+
+    return FALLBACK_CLIENT_IP;
+}
+
+/**
+ * Extrai o IP do cliente a partir dos cabeçalhos do Next.js (ou de um Headers informado).
+ */
+export async function getClientIp(headerList?: Pick<Headers, "get"> | null): Promise<string> {
+    if (headerList) {
+        return getClientIpFromHeaders(headerList);
+    }
+
     try {
         const { headers } = await import("next/headers");
-        const headerList = await headers();
-        const vercelForwardedFor = headerList.get("x-vercel-forwarded-for");
-        if (vercelForwardedFor) {
-            const first = vercelForwardedFor.split(",")[0]?.trim();
-            if (first) return first;
-        }
-        const cfConnectingIp = headerList.get("cf-connecting-ip");
-        if (cfConnectingIp) {
-            return cfConnectingIp.trim();
-        }
-        const realIp = headerList.get("x-real-ip");
-        if (realIp) {
-            return realIp.trim();
-        }
-        const forwardedFor = headerList.get("x-forwarded-for");
-        if (forwardedFor) {
-            const parts = forwardedFor
-                .split(",")
-                .map((p) => p.trim())
-                .filter(Boolean);
-            if (parts.length > 0) {
-                return parts[parts.length - 1];
-            }
-        }
-        return "127.0.0.1";
+        const resolvedHeaders = await headers();
+        return getClientIpFromHeaders(resolvedHeaders);
     } catch {
-        return "127.0.0.1";
+        return FALLBACK_CLIENT_IP;
     }
 }

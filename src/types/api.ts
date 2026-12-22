@@ -27,6 +27,7 @@ export interface UserProfile {
     equipped_frame?: string | null;
     equipped_banner?: string | null;
     equipped_theme?: string | null;
+    hasPassword?: boolean;
 }
 
 export interface RandomizerLockStatus {

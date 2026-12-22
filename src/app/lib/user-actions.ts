@@ -3,60 +3,74 @@
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
-import { z } from "zod";
+import {
+    BCRYPT_COST,
+    ChangePasswordSchema,
+    UpdateProfileSchema,
+    USERNAME_TAKEN_ERROR_MESSAGE,
+    type ChangePasswordInput,
+    type UpdateProfileInput,
+    getUniqueConstraintConflictMessage,
+    isPrismaUniqueConstraintError,
+} from "@/lib/auth-validation";
 import { revalidatePath } from "next/cache";
-import { isValidScreenshotUrl } from "@/lib/file-validation";
+import { del } from "@vercel/blob";
+import { updateUserProfileImage } from "@/lib/profile-image";
 import { authRateLimiter } from "@/lib/rate-limiter";
 import type { GameSearchResult } from "@/components/ui/game-autocomplete";
 
-const UpdateProfileSchema = z.object({
-    name: z.string().min(2, "Name must be at least 2 characters."),
-    username: z.string().min(3, "Username must be at least 3 characters."),
-});
-
 export async function updateProfileImage(imageUrl: string) {
     const session = await auth();
-    if (!session?.user?.id) return { success: false, error: "Unauthorized" };
-    if (!isValidScreenshotUrl(imageUrl)) {
-        return {
-            success: false,
-            error: "URL de imagem não permitida. Apenas imagens enviadas pelo sistema ou de provedores autorizados são aceitas.",
-        };
-    }
+    if (!session?.user?.id) return { success: false, error: "Não autorizado." };
 
-    try {
-        await prisma.user.update({
-            where: { id: session.user.id },
-            data: { image: imageUrl },
-        });
-        revalidatePath("/profile");
-        return { success: true };
-    } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        console.error("[updateProfileImage] Error:", msg);
-        return { success: false, error: `DB error: ${msg}` };
-    }
+    return updateUserProfileImage(
+        { userId: session.user.id, imageUrl },
+        {
+            getCurrentImage: async (userId) => {
+                const user = await prisma.user.findUnique({
+                    where: { id: userId },
+                    select: { image: true },
+                });
+                return user?.image;
+            },
+            saveNewImage: async (userId, nextImageUrl) => {
+                await prisma.user.update({
+                    where: { id: userId },
+                    data: { image: nextImageUrl },
+                });
+            },
+            deleteBlob: async (blobUrl) => {
+                await del(blobUrl);
+            },
+            revalidateProfile: () => revalidatePath("/profile"),
+        },
+    );
 }
 
-export async function updateProfile(data: z.infer<typeof UpdateProfileSchema>) {
+export async function updateProfile(data: UpdateProfileInput) {
     const session = await auth();
-    if (!session?.user?.id) return { success: false, error: "Unauthorized" };
+    if (!session?.user?.id) return { success: false, error: "Não autorizado." };
 
     const validatedFields = UpdateProfileSchema.safeParse(data);
-    if (!validatedFields.success) return { success: false, error: "Invalid fields" };
+    if (!validatedFields.success) {
+        return {
+            success: false,
+            error: validatedFields.error.issues[0]?.message || "Campos inválidos.",
+        };
+    }
 
     const { name, username } = validatedFields.data;
 
     try {
-        // Check if username is taken by a different user
+        // Check if username is taken by a different user (case-insensitive)
         const existingUser = await prisma.user.findFirst({
             where: {
-                username,
+                username: { equals: username, mode: "insensitive" },
                 id: { not: session.user.id },
             },
         });
 
-        if (existingUser) return { success: false, error: "Username is already taken" };
+        if (existingUser) return { success: false, error: USERNAME_TAKEN_ERROR_MESSAGE };
 
         await prisma.user.update({
             where: { id: session.user.id },
@@ -66,19 +80,20 @@ export async function updateProfile(data: z.infer<typeof UpdateProfileSchema>) {
         revalidatePath("/profile");
         return { success: true };
     } catch (error) {
+        if (isPrismaUniqueConstraintError(error)) {
+            return {
+                success: false,
+                error: getUniqueConstraintConflictMessage(error, "profile"),
+            };
+        }
         console.error("Failed to update profile", error);
-        return { success: false, error: "Failed to update profile" };
+        return { success: false, error: "Não foi possível atualizar o perfil." };
     }
 }
 
-const ChangePasswordSchema = z.object({
-    currentPassword: z.string().optional(),
-    newPassword: z.string().min(6, "A nova senha deve ter pelo menos 6 caracteres."),
-});
-
-export async function changePassword(data: z.infer<typeof ChangePasswordSchema>) {
+export async function changePassword(data: ChangePasswordInput) {
     const session = await auth();
-    if (!session?.user?.id) return { success: false, error: "Unauthorized" };
+    if (!session?.user?.id) return { success: false, error: "Não autorizado." };
 
     const rl = authRateLimiter.check(`change-pwd:user:${session.user.id}`, 5, 900);
     if (!rl.success) {
@@ -120,10 +135,13 @@ export async function changePassword(data: z.infer<typeof ChangePasswordSchema>)
             }
         }
 
-        const hashedPassword = await bcrypt.hash(newPassword, 10);
+        const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_COST);
         await prisma.user.update({
             where: { id: session.user.id },
-            data: { password: hashedPassword },
+            data: {
+                password: hashedPassword,
+                token_version: { increment: 1 },
+            },
         });
 
         return { success: true };

@@ -1,12 +1,14 @@
 import NextAuth from "next-auth";
 import { authConfig } from "./auth.config";
 import Credentials from "next-auth/providers/credentials";
-import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import Google from "next-auth/providers/google";
 import { PrismaAdapter } from "@auth/prisma-adapter";
-import { hydrateTokenFromDatabase } from "@/lib/jwt-session-sync";
+import { hydrateTokenFromDatabase, shouldSyncJwtWithDatabase } from "@/lib/jwt-session-sync";
+import { evaluateGoogleOAuthSignIn } from "@/lib/oauth-account-linking";
+import { authorizeCredentials } from "@/lib/credentials-rate-limit";
+import { authRateLimiter } from "@/lib/rate-limiter";
 
 // const prisma = new PrismaClient(); // Removed
 
@@ -33,14 +35,92 @@ export const { auth, signIn, signOut, handlers } = NextAuth({
     },
     callbacks: {
         ...authConfig.callbacks,
+        async signIn({ user, account, profile }) {
+            if (account?.provider !== "google") {
+                return true;
+            }
+
+            const rawEmail = (typeof profile?.email === "string" ? profile.email : null) ?? user?.email ?? null;
+            const normalizedEmail = rawEmail?.toLowerCase().trim() ?? null;
+            const profileEmailVerified = profile?.email_verified === true;
+            const providerAccountId = account.providerAccountId;
+
+            if (!normalizedEmail || !profileEmailVerified || !providerAccountId) {
+                const decision = evaluateGoogleOAuthSignIn({
+                    provider: account.provider,
+                    providerAccountId,
+                    profileEmail: normalizedEmail,
+                    profileEmailVerified,
+                    existingUsers: [],
+                });
+                return decision.allowed ? true : decision.redirectTo;
+            }
+
+            try {
+                const existingUsers = await prisma.user.findMany({
+                    where: {
+                        OR: [
+                            {
+                                accounts: {
+                                    some: {
+                                        provider: "google",
+                                        providerAccountId,
+                                    },
+                                },
+                            },
+                            {
+                                email: {
+                                    equals: normalizedEmail,
+                                    mode: "insensitive",
+                                },
+                            },
+                        ],
+                    },
+                    select: {
+                        id: true,
+                        email: true,
+                        emailVerified: true,
+                        password: true,
+                        accounts: {
+                            where: { provider: "google" },
+                            select: {
+                                provider: true,
+                                providerAccountId: true,
+                            },
+                        },
+                    },
+                });
+
+                const decision = evaluateGoogleOAuthSignIn({
+                    provider: account.provider,
+                    providerAccountId,
+                    profileEmail: normalizedEmail,
+                    profileEmailVerified,
+                    existingUsers,
+                });
+
+                return decision.allowed ? true : decision.redirectTo;
+            } catch (error) {
+                console.error("Failed to verify Google OAuth account linking policy:", error);
+                return false;
+            }
+        },
         async jwt(params) {
             const baseToken = authConfig.callbacks.jwt
                 ? await authConfig.callbacks.jwt(params)
                 : params.token;
 
-            // Zero Trust: em trigger === "update", ignora completamente `params.session` do cliente
-            // e re-hidrata claims exclusivamente a partir do PostgreSQL.
-            if (params.trigger === "update" && baseToken.sub) {
+            if (!baseToken || !baseToken.sub) {
+                return null;
+            }
+
+            if (params.user) {
+                return baseToken;
+            }
+
+            // Zero Trust: em trigger === "update" ou expiração do intervalo de revalidação,
+            // ignora payload de sessão do cliente e re-hidrata claims exclusivamente do PostgreSQL (fail-closed).
+            if (params.trigger === "update" || shouldSyncJwtWithDatabase(baseToken, params.trigger)) {
                 return hydrateTokenFromDatabase(baseToken);
             }
 
@@ -51,26 +131,24 @@ export const { auth, signIn, signOut, handlers } = NextAuth({
         Google({
             clientId: process.env.AUTH_GOOGLE_ID,
             clientSecret: process.env.AUTH_GOOGLE_SECRET,
-            allowDangerousEmailAccountLinking: true,
         }),
         Credentials({
-            async authorize(credentials) {
-                const parsedCredentials = z
-                    .object({ email: z.string().trim().toLowerCase().email(), password: z.string().min(6) })
-                    .safeParse(credentials);
+            async authorize(credentials, request) {
+                const authenticatedUser = await authorizeCredentials(credentials, request, {
+                    findUser: getUser,
+                    verifyPassword: bcrypt.compare,
+                    limiter: authRateLimiter,
+                });
 
-                if (parsedCredentials.success) {
-                    const { email, password } = parsedCredentials.data;
-                    const user = await getUser(email);
-                    if (!user) return null;
-                    if (!user.password) return null; // User might exist but set up via OAuth originally (handled elsewhere usually)
-
-                    const passwordsMatch = await bcrypt.compare(password, user.password);
-                    if (passwordsMatch) return user;
+                if (!authenticatedUser) {
+                    return null;
                 }
 
-                console.log("Invalid credentials");
-                return null;
+                const { password, ...safeUser } = authenticatedUser;
+                return {
+                    ...safeUser,
+                    hasPassword: Boolean(password),
+                };
             },
         }),
     ],

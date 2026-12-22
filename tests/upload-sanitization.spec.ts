@@ -1,12 +1,23 @@
 import { test, expect } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
 import { prisma } from "../src/lib/prisma";
 import bcrypt from "bcryptjs";
+import { InMemoryRateLimiter } from "../src/lib/rate-limiter";
+import { handleUploadRequest, UPLOAD_RATE_LIMIT } from "../src/lib/upload-handler";
 import {
     ALLOWED_UPLOAD_FOLDERS,
     isValidUploadFolder,
     ALLOWED_IMAGE_EXTENSIONS,
+    ALLOWED_IMAGE_MIME_TYPES,
+    MAX_UPLOAD_FILE_BYTES,
+    MAX_UPLOAD_CONTENT_LENGTH_BYTES,
     sanitizeFileExtension,
     validateImageMagicBytes,
+    isAllowedImageMimeType,
+    detectImageFormatFromBytes,
+    validateContentLengthHeader,
+    validateUploadFile,
     isValidScreenshotUrl,
 } from "../src/lib/file-validation";
 
@@ -128,9 +139,9 @@ test.describe("Security: Upload Folder Sanitization & Validation (Audit 2.4 / CW
         try {
             // Log in
             await page.goto("/login", { waitUntil: "load" });
-            await page.getByLabel("Email").fill(testEmail);
-            await page.getByLabel("Password").fill(testPassword);
-            await page.getByRole("button", { name: "Log in" }).click();
+            await page.getByLabel("E-mail").fill(testEmail);
+            await page.getByLabel("Senha").fill(testPassword);
+            await page.getByRole("button", { name: "Entrar" }).click();
             await expect(page.locator("body")).toContainText("Quest", { timeout: 15000 });
 
             // Execute upload API calls within authenticated browser session context
@@ -171,6 +182,42 @@ test.describe("Security: Upload Folder Sanitization & Validation (Audit 2.4 / CW
 
             expect(resultUnauthorizedFolder.status).toBe(400);
             expect(resultUnauthorizedFolder.body.error).toContain("Pasta de upload inválida");
+
+            // Reject SVG upload (C3/M3)
+            const resultSvgUpload = await page.evaluate(async () => {
+                const formData = new FormData();
+                const svgBytes = new TextEncoder().encode(
+                    '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+                );
+                const blob = new Blob([svgBytes], { type: "image/svg+xml" });
+                formData.append("file", blob, "xss.svg");
+
+                const res = await fetch("/api/upload", {
+                    method: "POST",
+                    body: formData,
+                });
+                const body = await res.json();
+                return { status: res.status, body };
+            });
+
+            expect(resultSvgUpload.status).toBe(400);
+
+            // Reject MIME-spoofed PNG bytes declared as image/jpeg (C3/M3)
+            const resultSpoofedMime = await page.evaluate(async () => {
+                const formData = new FormData();
+                const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+                const blob = new Blob([pngBytes], { type: "image/jpeg" });
+                formData.append("file", blob, "fake.jpg");
+
+                const res = await fetch("/api/upload", {
+                    method: "POST",
+                    body: formData,
+                });
+                const body = await res.json();
+                return { status: res.status, body };
+            });
+
+            expect(resultSpoofedMime.status).toBe(400);
         } finally {
             await prisma.user.delete({ where: { id: user.id } });
         }
@@ -228,6 +275,316 @@ test.describe("Security: Upload Folder Sanitization & Validation (Audit 2.4 / CW
         expect(isValidScreenshotUrl(12345)).toBe(false);
         expect(isValidScreenshotUrl({})).toBe(false);
         expect(isValidScreenshotUrl("not-a-valid-url")).toBe(false);
+    });
+
+    test("validateContentLengthHeader enforces 413 for overflow and 400 for malformed headers (C3)", () => {
+        // Allowed
+        expect(validateContentLengthHeader(null)).toEqual({ ok: true });
+        expect(validateContentLengthHeader("0")).toEqual({ ok: true });
+        expect(validateContentLengthHeader(String(MAX_UPLOAD_CONTENT_LENGTH_BYTES))).toEqual({ ok: true });
+
+        // Overflow -> 413
+        const overflow = validateContentLengthHeader(String(MAX_UPLOAD_CONTENT_LENGTH_BYTES + 1));
+        expect(overflow.ok).toBe(false);
+        if (!overflow.ok) {
+            expect(overflow.status).toBe(413);
+        }
+
+        const huge = validateContentLengthHeader("50000000");
+        expect(huge.ok).toBe(false);
+        if (!huge.ok) {
+            expect(huge.status).toBe(413);
+        }
+
+        // Malformed / negative / non-integer -> 400
+        for (const invalid of ["-1", "abc", "12.5", ""]) {
+            const result = validateContentLengthHeader(invalid);
+            expect(result.ok).toBe(false);
+            if (!result.ok) {
+                expect(result.status).toBe(400);
+            }
+        }
+    });
+
+    test("isAllowedImageMimeType and detectImageFormatFromBytes reject SVG and unsafe payloads (C3)", () => {
+        expect(ALLOWED_IMAGE_MIME_TYPES).toEqual(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+        expect(isAllowedImageMimeType("image/png")).toBe(true);
+        expect(isAllowedImageMimeType("image/jpeg")).toBe(true);
+        expect(isAllowedImageMimeType("image/webp")).toBe(true);
+        expect(isAllowedImageMimeType("image/gif")).toBe(true);
+
+        expect(isAllowedImageMimeType("image/svg+xml")).toBe(false);
+        expect(isAllowedImageMimeType("text/html")).toBe(false);
+        expect(isAllowedImageMimeType("image/x-icon")).toBe(false);
+        expect(isAllowedImageMimeType("")).toBe(false);
+        expect(isAllowedImageMimeType(null)).toBe(false);
+
+        // Short payload (< 12 bytes)
+        expect(detectImageFormatFromBytes(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBeNull();
+
+        // Raw SVG markup
+        const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+        expect(detectImageFormatFromBytes(svgBytes)).toBeNull();
+    });
+
+    test("validateUploadFile derives extension/contentType from magic bytes and blocks MIME spoofing (C3)", async () => {
+        const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+        const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+        const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00]);
+        const webpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+
+        // Valid files even with misleading filenames -> extension & mimeType derived from magic bytes
+        const pngRes = await validateUploadFile(new File([pngBytes], "evil.svg", { type: "image/png" }));
+        expect(pngRes.ok).toBe(true);
+        if (pngRes.ok) {
+            expect(pngRes.mimeType).toBe("image/png");
+            expect(pngRes.extension).toBe("png");
+        }
+
+        const jpegRes = await validateUploadFile(new File([jpegBytes], "shell.php", { type: "image/jpeg" }));
+        expect(jpegRes.ok).toBe(true);
+        if (jpegRes.ok) {
+            expect(jpegRes.mimeType).toBe("image/jpeg");
+            expect(jpegRes.extension).toBe("jpg");
+        }
+
+        const gifRes = await validateUploadFile(new File([gifBytes], "payload.html", { type: "image/gif" }));
+        expect(gifRes.ok).toBe(true);
+        if (gifRes.ok) {
+            expect(gifRes.mimeType).toBe("image/gif");
+            expect(gifRes.extension).toBe("gif");
+        }
+
+        const webpRes = await validateUploadFile(new File([webpBytes], "script.js", { type: "image/webp" }));
+        expect(webpRes.ok).toBe(true);
+        if (webpRes.ok) {
+            expect(webpRes.mimeType).toBe("image/webp");
+            expect(webpRes.extension).toBe("webp");
+        }
+
+        // Uppercase MIME normalized
+        const upperRes = await validateUploadFile(new File([pngBytes], "photo.png", { type: "IMAGE/PNG" }));
+        expect(upperRes.ok).toBe(true);
+        if (upperRes.ok) {
+            expect(upperRes.mimeType).toBe("image/png");
+            expect(upperRes.extension).toBe("png");
+        }
+
+        // SVG upload -> 400
+        const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+        const svgRes = await validateUploadFile(new File([svgBytes], "xss.svg", { type: "image/svg+xml" }));
+        expect(svgRes.ok).toBe(false);
+        if (!svgRes.ok) {
+            expect(svgRes.status).toBe(400);
+        }
+
+        // Polyglot MIME spoofing: valid PNG bytes declared as image/svg+xml -> 400
+        const polyglotRes = await validateUploadFile(new File([pngBytes], "polyglot.svg", { type: "image/svg+xml" }));
+        expect(polyglotRes.ok).toBe(false);
+        if (!polyglotRes.ok) {
+            expect(polyglotRes.status).toBe(400);
+        }
+
+        // Cross-format MIME spoofing: PNG bytes as image/jpeg, JPEG bytes as image/png -> 400
+        const pngAsJpeg = await validateUploadFile(new File([pngBytes], "fake.jpg", { type: "image/jpeg" }));
+        expect(pngAsJpeg.ok).toBe(false);
+        if (!pngAsJpeg.ok) {
+            expect(pngAsJpeg.status).toBe(400);
+        }
+
+        const jpegAsPng = await validateUploadFile(new File([jpegBytes], "fake.png", { type: "image/png" }));
+        expect(jpegAsPng.ok).toBe(false);
+        if (!jpegAsPng.ok) {
+            expect(jpegAsPng.status).toBe(400);
+        }
+
+        // Fake script payload declared as image/png -> 400
+        const fakeScript = new TextEncoder().encode("<?php phpinfo(); ?> <script>alert(1)</script>");
+        const fakeRes = await validateUploadFile(new File([fakeScript], "fake.png", { type: "image/png" }));
+        expect(fakeRes.ok).toBe(false);
+        if (!fakeRes.ok) {
+            expect(fakeRes.status).toBe(400);
+        }
+
+        // Empty file -> 400
+        const emptyRes = await validateUploadFile(new File([], "empty.png", { type: "image/png" }));
+        expect(emptyRes.ok).toBe(false);
+        if (!emptyRes.ok) {
+            expect(emptyRes.status).toBe(400);
+        }
+
+        // Oversized file -> 413
+        const oversizedBytes = new Uint8Array(MAX_UPLOAD_FILE_BYTES + 1);
+        oversizedBytes.set(pngBytes);
+        const oversizedRes = await validateUploadFile(new File([oversizedBytes], "big.png", { type: "image/png" }));
+        expect(oversizedRes.ok).toBe(false);
+        if (!oversizedRes.ok) {
+            expect(oversizedRes.status).toBe(413);
+        }
+    });
+
+    test("handleUploadRequest rejects unauthenticated (401) and rate-limited (429) requests before parsing formData (C3/M3)", async () => {
+        const limiter = new InMemoryRateLimiter();
+        let formDataCalls = 0;
+        let putBlobCalls = 0;
+
+        const makeReq = (headers?: Record<string, string>) => ({
+            headers: new Headers(headers),
+            formData: async () => {
+                formDataCalls++;
+                return new FormData();
+            },
+        });
+
+        const unauthRes = await handleUploadRequest(makeReq(), {
+            getUserId: async () => null,
+            limiter,
+            putBlob: async () => {
+                putBlobCalls++;
+                return { url: "https://example.com/blob.png" };
+            },
+        });
+        expect(unauthRes).toEqual({ status: 401, body: { error: "Não autorizado." } });
+        expect(formDataCalls).toBe(0);
+        expect(putBlobCalls).toBe(0);
+
+        for (let i = 0; i < UPLOAD_RATE_LIMIT; i++) {
+            limiter.check("upload:user:user-rl", UPLOAD_RATE_LIMIT, 60);
+        }
+
+        const limitedRes = await handleUploadRequest(makeReq(), {
+            getUserId: async () => "user-rl",
+            limiter,
+            putBlob: async () => {
+                putBlobCalls++;
+                return { url: "https://example.com/blob.png" };
+            },
+        });
+        expect(limitedRes.status).toBe(429);
+        expect(formDataCalls).toBe(0);
+        expect(putBlobCalls).toBe(0);
+    });
+
+    test("handleUploadRequest rejects oversized (413) and malformed (400) Content-Length before formData() (C3/M3)", async () => {
+        const limiter = new InMemoryRateLimiter();
+        let formDataCalls = 0;
+        let putBlobCalls = 0;
+
+        const makeReq = (contentLength: string) => ({
+            headers: new Headers({ "content-length": contentLength }),
+            formData: async () => {
+                formDataCalls++;
+                return new FormData();
+            },
+        });
+
+        const overflowRes = await handleUploadRequest(
+            makeReq(String(MAX_UPLOAD_CONTENT_LENGTH_BYTES + 1)),
+            {
+                getUserId: async () => "user-1",
+                limiter,
+                putBlob: async () => {
+                    putBlobCalls++;
+                    return { url: "https://example.com/blob.png" };
+                },
+            },
+        );
+        expect(overflowRes.status).toBe(413);
+
+        const malformedRes = await handleUploadRequest(makeReq("invalid"), {
+            getUserId: async () => "user-1",
+            limiter,
+            putBlob: async () => {
+                putBlobCalls++;
+                return { url: "https://example.com/blob.png" };
+            },
+        });
+        expect(malformedRes.status).toBe(400);
+        expect(formDataCalls).toBe(0);
+        expect(putBlobCalls).toBe(0);
+    });
+
+    test("handleUploadRequest blocks SVG and MIME-spoofed payloads without calling putBlob (C3/M3)", async () => {
+        const limiter = new InMemoryRateLimiter();
+        let putBlobCalls = 0;
+        const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+        const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+        const scriptBytes = new TextEncoder().encode("<?php phpinfo(); ?> <script>alert(1)</script>");
+
+        const cases = [
+            new File([svgBytes], "xss.svg", { type: "image/svg+xml" }),
+            new File([pngBytes], "polyglot.svg", { type: "image/svg+xml" }),
+            new File([pngBytes], "fake.jpg", { type: "image/jpeg" }),
+            new File([scriptBytes], "fake.png", { type: "image/png" }),
+        ];
+
+        for (const file of cases) {
+            const formData = new FormData();
+            formData.append("file", file);
+
+            const res = await handleUploadRequest(
+                { headers: new Headers(), formData: async () => formData },
+                {
+                    getUserId: async () => "user-1",
+                    limiter,
+                    putBlob: async () => {
+                        putBlobCalls++;
+                        return { url: "https://example.com/should-not-upload.png" };
+                    },
+                },
+            );
+            expect(res.status).toBe(400);
+        }
+
+        expect(putBlobCalls).toBe(0);
+    });
+
+    test("handleUploadRequest passes Buffer and magic-byte-derived contentType/extension to putBlob (C3/M3)", async () => {
+        const limiter = new InMemoryRateLimiter();
+        const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+        const formData = new FormData();
+        formData.append("file", new File([pngBytes], "evil.svg", { type: "IMAGE/PNG" }));
+        formData.append("folder", "avatars");
+
+        let capturedFilename = "";
+        let capturedBody: Buffer | null = null;
+        let capturedContentType = "";
+
+        const res = await handleUploadRequest(
+            { headers: new Headers(), formData: async () => formData },
+            {
+                getUserId: async () => "user-42",
+                limiter,
+                now: () => 1700000000000,
+                putBlob: async (filename, body, options) => {
+                    capturedFilename = filename;
+                    capturedBody = body;
+                    capturedContentType = options.contentType;
+                    return { url: "https://abc.public.blob.vercel-storage.com/avatars/user-42.png" };
+                },
+            },
+        );
+
+        expect(res).toEqual({
+            status: 200,
+            body: { url: "https://abc.public.blob.vercel-storage.com/avatars/user-42.png" },
+        });
+        expect(capturedFilename).toBe("avatars/user-42-1700000000000.png");
+        expect(Buffer.isBuffer(capturedBody)).toBe(true);
+        expect(capturedContentType).toBe("image/png");
+    });
+
+    test("route.ts delegates POST to handleUploadRequest with auth, uploadRateLimiter, and Vercel Blob put (C3/M3)", () => {
+        const routeSrc = fs.readFileSync(
+            path.join(process.cwd(), "src/app/api/upload/route.ts"),
+            "utf8",
+        );
+
+        expect(routeSrc).toContain("handleUploadRequest(request,");
+        expect(routeSrc).toContain("await auth()");
+        expect(routeSrc).toContain("limiter: uploadRateLimiter");
+        expect(routeSrc).toContain("put(filename, buffer, options)");
     });
 });
 

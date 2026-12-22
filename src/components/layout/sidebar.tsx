@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { handleSignOut } from "@/lib/actions";
+import { handleSignOut } from "@/app/lib/actions";
 
 import { useSession } from "next-auth/react";
 import { AppLogo } from "@/components/layout/app-logo";

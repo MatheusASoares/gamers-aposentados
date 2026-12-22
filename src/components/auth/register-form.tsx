@@ -1,7 +1,10 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { register } from "@/app/lib/actions";
+import { INITIAL_REGISTER_STATE } from "@/lib/auth-validation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,51 +19,63 @@ import {
 } from "@/components/ui/card";
 
 export default function RegisterForm() {
-    const [errorMessage, formAction, isPending] = useActionState(register, undefined);
+    const [state, formAction, isPending] = useActionState(register, INITIAL_REGISTER_STATE);
+    const router = useRouter();
+    const handledSuccessRef = useRef(false);
+
+    useEffect(() => {
+        if (state.status === "success" && !handledSuccessRef.current) {
+            handledSuccessRef.current = true;
+            router.push("/login");
+        }
+    }, [state, router]);
 
     return (
         <form action={formAction} className="space-y-3">
             <Card className="mx-auto w-full max-w-sm">
                 <CardHeader>
-                    <CardTitle className="text-2xl">Register</CardTitle>
-                    <CardDescription>Create an account to get started.</CardDescription>
+                    <CardTitle className="text-2xl">Criar conta</CardTitle>
+                    <CardDescription>Crie sua conta para começar.</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-4">
                     <div className="grid gap-2">
-                        <Label htmlFor="username">Username</Label>
+                        <Label htmlFor="username">Nome de usuário</Label>
                         <Input
                             id="username"
                             type="text"
                             name="username"
-                            placeholder="CoolGamer123"
+                            autoComplete="username"
+                            placeholder="GamerAposentado"
                             required
                             minLength={3}
                         />
                     </div>
                     <div className="grid gap-2">
-                        <Label htmlFor="email">Email</Label>
+                        <Label htmlFor="email">E-mail</Label>
                         <Input
                             id="email"
                             type="email"
                             name="email"
-                            placeholder="m@example.com"
+                            autoComplete="email"
+                            placeholder="voce@exemplo.com"
                             required
                         />
                     </div>
                     <div className="grid gap-2">
-                        <Label htmlFor="password">Password</Label>
+                        <Label htmlFor="password">Senha</Label>
                         <Input
                             id="password"
                             type="password"
                             name="password"
+                            autoComplete="new-password"
                             required
                             minLength={6}
                         />
                     </div>
                 </CardContent>
                 <CardFooter className="flex flex-col gap-4">
-                    <Button className="w-full" disabled={isPending}>
-                        Register
+                    <Button type="submit" className="w-full" disabled={isPending}>
+                        {isPending ? "Criando conta..." : "Cadastrar"}
                     </Button>
 
                     <div className="relative w-full">
@@ -68,7 +83,7 @@ export default function RegisterForm() {
                             <span className="w-full border-t" />
                         </div>
                         <div className="relative flex justify-center text-xs uppercase">
-                            <span className="bg-card text-muted-foreground px-2">Or join with</span>
+                            <span className="bg-card text-muted-foreground px-2">Ou entre com</span>
                         </div>
                     </div>
 
@@ -79,6 +94,7 @@ export default function RegisterForm() {
                         onClick={() => signIn("google")}
                     >
                         <svg
+                            aria-hidden="true"
                             className="mr-2 h-4 w-4"
                             viewBox="0 0 24 24"
                             xmlns="http://www.w3.org/2000/svg"
@@ -104,20 +120,29 @@ export default function RegisterForm() {
                     </Button>
 
                     <div className="text-center text-sm">
-                        Already have an account?{" "}
-                        <a
+                        Já tem uma conta?{" "}
+                        <Link
                             href="/login"
                             className="hover:text-primary underline underline-offset-4"
                         >
-                            Log in
-                        </a>
+                            Entrar
+                        </Link>
                     </div>
                     <div
-                        className="flex h-8 items-end space-x-1"
+                        className="flex min-h-[1.25rem] items-center justify-center"
                         aria-live="polite"
                         aria-atomic="true"
                     >
-                        {errorMessage && <p className="text-sm text-red-500">{errorMessage}</p>}
+                        {state.status === "error" && (
+                            <p role="alert" className="text-center text-sm text-red-500">
+                                {state.message}
+                            </p>
+                        )}
+                        {state.status === "success" && (
+                            <p role="status" className="text-center text-sm text-emerald-400">
+                                {state.message}
+                            </p>
+                        )}
                     </div>
                 </CardFooter>
             </Card>

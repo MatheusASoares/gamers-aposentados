@@ -232,6 +232,7 @@ function LotterySession({
     });
     const [loginOpen, setLoginOpen] = useState(false);
     const [registerOpen, setRegisterOpen] = useState(false);
+    const [loginNotice, setLoginNotice] = useState<string | null>(null);
 
     const spinTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
     useEffect(() => () => {
@@ -790,17 +791,30 @@ function LotterySession({
 
             <LoginModal
                 open={loginOpen}
-                onOpenChange={setLoginOpen}
+                onOpenChange={(nextOpen) => {
+                    setLoginOpen(nextOpen);
+                    if (!nextOpen) {
+                        setLoginNotice(null);
+                    }
+                }}
                 onSwitchToRegister={() => {
                     setLoginOpen(false);
+                    setLoginNotice(null);
                     setRegisterOpen(true);
                 }}
+                notice={loginNotice}
             />
             <RegisterModal
                 open={registerOpen}
                 onOpenChange={setRegisterOpen}
                 onSwitchToLogin={() => {
                     setRegisterOpen(false);
+                    setLoginNotice(null);
+                    setLoginOpen(true);
+                }}
+                onRegistrationSuccess={(message) => {
+                    setRegisterOpen(false);
+                    setLoginNotice(message);
                     setLoginOpen(true);
                 }}
             />

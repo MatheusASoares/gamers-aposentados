@@ -1,101 +1,79 @@
 "use server";
 
-import { signIn } from "@/auth";
+import { signIn, signOut } from "@/auth";
 import { AuthError } from "next-auth";
-import { z } from "zod";
+import {
+    BCRYPT_COST,
+    type RegisterActionState,
+} from "@/lib/auth-validation";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
-import { redirect } from "next/navigation";
 import { authRateLimiter, getClientIp } from "@/lib/rate-limiter";
+import {
+    CREDENTIALS_RATE_LIMIT_ERROR_CODE,
+    CredentialsRateLimitError,
+    DUMMY_BCRYPT_HASH,
+    LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+    formatCredentialsRateLimitMessage,
+} from "@/lib/credentials-rate-limit";
+import { registerUserAccount } from "@/lib/register-user";
 
-const RegisterSchema = z.object({
-    username: z.string().trim().min(3),
-    email: z.string().trim().toLowerCase().email(),
-    password: z.string().min(6),
-});
-
-export async function register(prevState: string | undefined, formData: FormData) {
-    const clientIp = await getClientIp();
-
-    // Rate Limiting: Máximo de 5 cadastros a cada 15 minutos por IP
-    const rateLimit = authRateLimiter.check(`register:ip:${clientIp}`, 5, 900);
-    if (!rateLimit.success) {
-        const minutes = Math.max(1, Math.ceil(rateLimit.resetSeconds / 60));
-        return `Too many registration attempts. Please try again in ${minutes} minute${minutes > 1 ? "s" : ""}.`;
-    }
-
-    const validatedFields = RegisterSchema.safeParse(Object.fromEntries(formData.entries()));
-
-    if (!validatedFields.success) {
-        return "Invalid fields. Please check your input.";
-    }
-
-    const { email, password, username } = validatedFields.data;
-    const normalizedEmail = email.toLowerCase().trim();
-    const trimmedUsername = username.trim();
-
-    try {
-        const existingUser = await prisma.user.findFirst({
-            where: {
-                OR: [
-                    { email: { equals: normalizedEmail, mode: "insensitive" } },
-                    { username: trimmedUsername },
-                ],
-            },
-        });
-
-        if (existingUser) {
-            return "User with this email or username already exists.";
-        }
-
-        const hashedPassword = await bcrypt.hash(password, 10);
-
-        await prisma.user.create({
-            data: {
-                username: trimmedUsername,
-                email: normalizedEmail,
-                password: hashedPassword,
-            },
-        });
-    } catch (error) {
-        console.error("Registration error:", error);
-        return "Failed to register user.";
-    }
-
-    redirect("/login");
+export async function register(
+    _prevState: RegisterActionState | undefined,
+    formData: FormData,
+): Promise<RegisterActionState> {
+    return registerUserAccount(Object.fromEntries(formData.entries()), {
+        getClientIp,
+        limiter: authRateLimiter,
+        findExistingUser: ({ email, username }) =>
+            prisma.user.findFirst({
+                where: {
+                    OR: [
+                        { email: { equals: email, mode: "insensitive" } },
+                        { username: { equals: username, mode: "insensitive" } },
+                    ],
+                },
+                select: { id: true },
+            }),
+        createUser: ({ username, email, password }) =>
+            prisma.user.create({
+                data: {
+                    username,
+                    email,
+                    password,
+                },
+            }),
+        hashPassword: (password) => bcrypt.hash(password, BCRYPT_COST),
+        verifyDummyPassword: (password) => bcrypt.compare(password, DUMMY_BCRYPT_HASH),
+    });
 }
 
 export async function authenticate(prevState: string | undefined, formData: FormData) {
-    const clientIp = await getClientIp();
-    const rawEmail = String(formData.get("email") || "").toLowerCase().trim();
-
-    // Rate Limiting por IP: Máximo de 10 tentativas a cada 15 minutos
-    const ipLimit = authRateLimiter.check(`login:ip:${clientIp}`, 10, 900);
-    if (!ipLimit.success) {
-        const minutes = Math.max(1, Math.ceil(ipLimit.resetSeconds / 60));
-        return `Too many login attempts. Please try again in ${minutes} minute${minutes > 1 ? "s" : ""}.`;
-    }
-
-    // Rate Limiting por Conta (E-mail): Máximo de 5 tentativas a cada 15 minutos
-    if (rawEmail) {
-        const emailLimit = authRateLimiter.check(`login:email:${rawEmail}`, 5, 900);
-        if (!emailLimit.success) {
-            const minutes = Math.max(1, Math.ceil(emailLimit.resetSeconds / 60));
-            return `Too many failed login attempts for this account. Please try again in ${minutes} minute${minutes > 1 ? "s" : ""}.`;
-        }
-    }
-
     try {
         await signIn("credentials", formData);
     } catch (error) {
+        if (error instanceof CredentialsRateLimitError) {
+            return formatCredentialsRateLimitMessage(error.scope, error.resetSeconds);
+        }
         if (error instanceof AuthError) {
+            if (
+                error.type === "CredentialsSignin" &&
+                "code" in error &&
+                error.code === CREDENTIALS_RATE_LIMIT_ERROR_CODE
+            ) {
+                return formatCredentialsRateLimitMessage("ip", LOGIN_RATE_LIMIT_WINDOW_SECONDS);
+            }
             switch (error.type) {
                 case "CredentialsSignin":
-                    return "Invalid credentials.";
+                    return "E-mail ou senha inválidos.";
                 default:
-                    return "Something went wrong.";
+                    return "Algo deu errado. Tente novamente.";
             }
         }
         throw error;
     }
+}
+
+export async function handleSignOut() {
+    await signOut({ redirectTo: "/" });
 }

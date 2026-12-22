@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import Link from "next/link";
 import { authenticate } from "@/app/lib/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,30 +23,37 @@ export default function LoginForm() {
         <form action={formAction} className="space-y-3">
             <Card className="mx-auto w-full max-w-sm">
                 <CardHeader>
-                    <CardTitle className="text-2xl">Login</CardTitle>
+                    <CardTitle className="text-2xl">Entrar</CardTitle>
                     <CardDescription>
-                        Enter your email below to login to your account.
+                        Informe seu e-mail abaixo para acessar sua conta.
                     </CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-4">
                     <div className="grid gap-2">
-                        <Label htmlFor="email">Email</Label>
+                        <Label htmlFor="email">E-mail</Label>
                         <Input
                             id="email"
                             type="email"
                             name="email"
-                            placeholder="m@example.com"
+                            autoComplete="email"
+                            placeholder="voce@exemplo.com"
                             required
                         />
                     </div>
                     <div className="grid gap-2">
-                        <Label htmlFor="password">Password</Label>
-                        <Input id="password" type="password" name="password" required />
+                        <Label htmlFor="password">Senha</Label>
+                        <Input
+                            id="password"
+                            type="password"
+                            name="password"
+                            autoComplete="current-password"
+                            required
+                        />
                     </div>
                 </CardContent>
                 <CardFooter className="flex flex-col gap-4">
-                    <Button className="w-full" disabled={isPending}>
-                        Log in
+                    <Button type="submit" className="w-full" disabled={isPending}>
+                        {isPending ? "Entrando..." : "Entrar"}
                     </Button>
 
                     <div className="relative w-full">
@@ -54,7 +62,7 @@ export default function LoginForm() {
                         </div>
                         <div className="relative flex justify-center text-xs uppercase">
                             <span className="bg-card text-muted-foreground px-2">
-                                Or continue with
+                                Ou continue com
                             </span>
                         </div>
                     </div>
@@ -66,6 +74,7 @@ export default function LoginForm() {
                         onClick={() => signIn("google")}
                     >
                         <svg
+                            aria-hidden="true"
                             className="mr-2 h-4 w-4"
                             viewBox="0 0 24 24"
                             xmlns="http://www.w3.org/2000/svg"
@@ -91,20 +100,24 @@ export default function LoginForm() {
                     </Button>
 
                     <div className="text-center text-sm">
-                        Don&apos;t have an account?{" "}
-                        <a
+                        Não tem uma conta?{" "}
+                        <Link
                             href="/register"
                             className="hover:text-primary underline underline-offset-4"
                         >
-                            Sign up
-                        </a>
+                            Criar conta
+                        </Link>
                     </div>
                     <div
-                        className="flex h-8 items-end space-x-1"
+                        className="flex min-h-[1.25rem] items-center justify-center"
                         aria-live="polite"
                         aria-atomic="true"
                     >
-                        {errorMessage && <p className="text-sm text-red-500">{errorMessage}</p>}
+                        {errorMessage && (
+                            <p role="alert" className="text-center text-sm text-red-500">
+                                {errorMessage}
+                            </p>
+                        )}
                     </div>
                 </CardFooter>
             </Card>

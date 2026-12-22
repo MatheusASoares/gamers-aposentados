@@ -32,6 +32,20 @@ import {
 import { useSession } from "next-auth/react";
 import { UserAvatar } from "@/components/ui/user-avatar";
 import { UserProfile } from "@/types/api";
+import {
+    resolveProfileFormValues,
+    submitProfileChanges,
+} from "@/lib/settings-profile-submit";
+import {
+    resolveHasPassword,
+    submitPasswordChange,
+} from "@/lib/settings-password-submit";
+
+function revokeBlobUrl(url: string | null) {
+    if (url?.startsWith("blob:")) {
+        URL.revokeObjectURL(url);
+    }
+}
 
 interface SettingsModalProps {
     open: boolean;
@@ -43,13 +57,31 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
     const { data: session, update } = useSession();
     const [isPending, startTransition] = useTransition();
 
+    const { name: resolvedName, username: resolvedUsername } = resolveProfileFormValues(
+        session?.user,
+        user,
+    );
+    const resolvedHasPassword = resolveHasPassword(session?.user, user);
+    const currentUserId = session?.user?.id ?? user?.id ?? null;
+
     // Feedback Messages
     const [profileMessage, setProfileMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
     const [passwordMessage, setPasswordMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
+    // Local override after setting initial password (avoids triggering update() / token_version revocation)
+    const [prevUserId, setPrevUserId] = useState(currentUserId);
+    const [hasPasswordOverride, setHasPasswordOverride] = useState<boolean | null>(null);
+
+    if (currentUserId !== prevUserId) {
+        setPrevUserId(currentUserId);
+        setHasPasswordOverride(null);
+    }
+
+    const hasPassword = hasPasswordOverride ?? resolvedHasPassword;
+
     // Form Controls
-    const [name, setName] = useState(user?.name || "");
-    const [username, setUsername] = useState(user?.username || "");
+    const [name, setName] = useState(resolvedName);
+    const [username, setUsername] = useState(resolvedUsername);
     const [currentPassword, setCurrentPassword] = useState("");
     const [showCurrentPassword, setShowCurrentPassword] = useState(false);
     const [newPassword, setNewPassword] = useState("");
@@ -59,33 +91,21 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
     const [pendingFile, setPendingFile] = useState<File | null>(null);
-    const previewUrlRef = useRef<string | null>(null);
 
-    useEffect(() => {
-        previewUrlRef.current = previewUrl;
-    }, [previewUrl]);
-
-    const revokeBlobUrl = (url: string | null) => {
-        if (url?.startsWith("blob:")) {
-            URL.revokeObjectURL(url);
-        }
-    };
-
-    // Cleanup on unmount
+    // Revoke previous/current blob preview URLs on change or unmount
     useEffect(() => {
         return () => {
-            revokeBlobUrl(previewUrlRef.current);
+            revokeBlobUrl(previewUrl);
         };
-    }, []);
+    }, [previewUrl]);
 
     const [prevOpen, setPrevOpen] = useState(open);
 
     if (open !== prevOpen) {
         setPrevOpen(open);
         if (open) {
-            revokeBlobUrl(previewUrl);
-            setName(user?.name || "");
-            setUsername(user?.username || "");
+            setName(resolvedName);
+            setUsername(resolvedUsername);
             setCurrentPassword("");
             setShowCurrentPassword(false);
             setNewPassword("");
@@ -95,7 +115,6 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
             setProfileMessage(null);
             setPasswordMessage(null);
         } else {
-            revokeBlobUrl(previewUrl);
             setPreviewUrl(null);
             setPendingFile(null);
         }
@@ -103,9 +122,11 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
 
     const handleOpenChange = (newOpen: boolean) => {
         if (!newOpen) {
-            revokeBlobUrl(previewUrl);
             setPreviewUrl(null);
             setPendingFile(null);
+            if (fileInputRef.current) {
+                fileInputRef.current.value = "";
+            }
         }
         onOpenChange(newOpen);
     };
@@ -114,6 +135,7 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
+        e.target.value = "";
         if (!file) return;
 
         if (!file.type.startsWith("image/")) {
@@ -128,10 +150,7 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
         setProfileMessage(null);
         setPendingFile(file);
         const newUrl = URL.createObjectURL(file);
-        setPreviewUrl((prev) => {
-            revokeBlobUrl(prev);
-            return newUrl;
-        });
+        setPreviewUrl(newUrl);
     };
 
     const handleProfileSubmit = (e: React.FormEvent) => {
@@ -139,47 +158,29 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
         setProfileMessage(null);
 
         startTransition(async () => {
-            let uploadedImageUrl: string | null = null;
+            const result = await submitProfileChanges(
+                { name, username, pendingFile },
+                {
+                    uploadFile: (formData) =>
+                        fetch("/api/upload", {
+                            method: "POST",
+                            body: formData,
+                        }),
+                    saveProfileImage: updateProfileImage,
+                    saveProfile: updateProfile,
+                    updateSession: update,
+                },
+            );
 
-            // 1. Upload avatar if selected
-            if (pendingFile) {
-                const formData = new FormData();
-                formData.append("file", pendingFile);
-
-                const res = await fetch("/api/upload", {
-                    method: "POST",
-                    body: formData,
-                });
-                const data = await res.json();
-
-                if (!res.ok) {
-                    setProfileMessage({ type: "error", text: data.error || "Falha ao enviar imagem." });
-                    return;
-                }
-
-                const imageResult = await updateProfileImage(data.url);
-                if (!imageResult.success) {
-                    setProfileMessage({ type: "error", text: imageResult.error || "Falha ao salvar imagem de perfil." });
-                    return;
-                }
-
-                uploadedImageUrl = data.url;
-                await update({ image: data.url });
+            if (result.avatarSaved) {
                 setPendingFile(null);
-                setPreviewUrl((prev) => {
-                    revokeBlobUrl(prev);
-                    return null;
-                });
+                setPreviewUrl(null);
             }
 
-            // 2. Save profile fields
-            const result = await updateProfile({ name, username });
-            if (result.success) {
-                await update({ name, username, ...(uploadedImageUrl ? { image: uploadedImageUrl } : {}) });
-                setProfileMessage({ type: "success", text: "Perfil atualizado com sucesso!" });
-            } else {
-                setProfileMessage({ type: "error", text: result.error || "Erro ao salvar perfil." });
-            }
+            setProfileMessage({
+                type: result.success ? "success" : "error",
+                text: result.message,
+            });
         });
     };
 
@@ -187,30 +188,24 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
         e.preventDefault();
         setPasswordMessage(null);
 
-        if (!currentPassword) {
-            setPasswordMessage({ type: "error", text: "Informe a sua senha atual." });
-            return;
-        }
-
-        if (newPassword.length < 6) {
-            setPasswordMessage({ type: "error", text: "A nova senha precisa ter no mínimo 6 caracteres." });
-            return;
-        }
-
         startTransition(async () => {
-            try {
-                const result = await changePassword({ currentPassword, newPassword });
-                if (result?.success) {
-                    setPasswordMessage({ type: "success", text: "Senha alterada com sucesso!" });
-                    setCurrentPassword("");
-                    setNewPassword("");
-                } else {
-                    setPasswordMessage({ type: "error", text: result?.error || "Ocorreu um erro ao alterar a senha." });
+            const result = await submitPasswordChange(
+                { hasPassword, currentPassword, newPassword },
+                { savePassword: changePassword },
+            );
+
+            if (result.success) {
+                setCurrentPassword("");
+                setNewPassword("");
+                if (!hasPassword && result.hasPasswordAfter) {
+                    setHasPasswordOverride(true);
                 }
-            } catch (err) {
-                console.error("[changePassword] Submission error:", err);
-                setPasswordMessage({ type: "error", text: "Falha ao processar solicitação de troca de senha." });
             }
+
+            setPasswordMessage({
+                type: result.success ? "success" : "error",
+                text: result.message,
+            });
         });
     };
 
@@ -291,19 +286,22 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
                                 <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-b from-zinc-900/90 via-zinc-900/40 to-zinc-950 p-4">
                                     <div className="flex items-center gap-4">
                                         <div
-                                            className="group relative cursor-pointer shrink-0"
+                                            className="group relative cursor-pointer shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
                                             onClick={handleAvatarClick}
                                             role="button"
                                             tabIndex={0}
                                             aria-label="Alterar foto de perfil"
                                             onKeyDown={(e) => {
-                                                if (e.key === "Enter" || e.key === " ") handleAvatarClick();
+                                                if (e.key === "Enter" || e.key === " ") {
+                                                    e.preventDefault();
+                                                    handleAvatarClick();
+                                                }
                                             }}
                                         >
                                             <div className="relative p-1">
                                                 <UserAvatar
                                                     src={currentAvatar}
-                                                    name={user?.name || "Gamer"}
+                                                    name={name || resolvedName || "Gamer"}
                                                     frameUrl={equippedFrame}
                                                     size="lg"
                                                     className="h-16 w-16 transition-transform duration-300 group-hover:scale-105"
@@ -317,9 +315,9 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
                                         <div className="flex flex-col justify-center gap-1 overflow-hidden">
                                             <div className="flex items-center gap-2">
                                                 <span className="text-sm font-black text-white truncate">
-                                                    {name || user?.name || "Gamer"}
+                                                    {name || resolvedName || "Gamer"}
                                                 </span>
-                                                <span className="inline-flex items-center gap-1 rounded-md border border-[#bd0df2]/40 bg-[#bd0df2]/15 px-2 py-0.5 text-xs font-bold text-[#bd0df2]">
+                                                <span className="inline-flex items-center gap-1 rounded-md border border-[rgba(var(--theme-primary-rgb),0.4)] bg-[rgba(var(--theme-primary-rgb),0.15)] px-2 py-0.5 text-xs font-bold text-theme-primary">
                                                     Nível {userLevel}
                                                 </span>
                                             </div>
@@ -330,7 +328,7 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
                                             <button
                                                 type="button"
                                                 onClick={handleAvatarClick}
-                                                className="w-fit text-[11px] font-bold text-[#bd0df2] hover:text-[#d856ff] transition-colors uppercase tracking-wider mt-1"
+                                                className="w-fit rounded-sm text-xs font-bold text-theme-primary hover:brightness-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)] transition-[color,filter] uppercase tracking-wider mt-1"
                                             >
                                                 {previewUrl ? "★ Foto Nova Selecionada" : "Alterar Foto de Perfil"}
                                             </button>
@@ -342,6 +340,8 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
                                         type="file"
                                         accept="image/*"
                                         className="hidden"
+                                        aria-hidden="true"
+                                        tabIndex={-1}
                                         onChange={handleFileChange}
                                     />
                                 </div>
@@ -356,6 +356,7 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
                                             <User className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" />
                                             <Input
                                                 id="name"
+                                                autoComplete="name"
                                                 placeholder="Seu nome ou alias"
                                                 value={name}
                                                 onChange={(e) => setName(e.target.value)}
@@ -367,13 +368,14 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
 
                                     <div className="space-y-1.5">
                                         <Label htmlFor="username" className="text-xs font-bold uppercase tracking-wider text-zinc-300">
-                                            Username (@handle)
+                                            Nome de Usuário (@handle)
                                         </Label>
                                         <div className="relative">
                                             <AtSign className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" />
                                             <Input
                                                 id="username"
-                                                placeholder="seu_username"
+                                                autoComplete="username"
+                                                placeholder="seu_usuario"
                                                 value={username}
                                                 onChange={(e) => setUsername(e.target.value)}
                                                 className="h-11 pl-10 bg-zinc-900/90 border-white/10 text-white placeholder:text-zinc-600 focus:border-theme-primary focus:ring-1 focus:ring-theme-primary rounded-xl text-sm"
@@ -389,6 +391,8 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
                                 {/* Feedback Message */}
                                 {profileMessage && (
                                     <div
+                                        role={profileMessage.type === "error" ? "alert" : "status"}
+                                        aria-live="polite"
                                         className={`flex items-center gap-2.5 rounded-xl border p-3 text-xs font-semibold animate-in fade-in slide-in-from-top-1 ${
                                             profileMessage.type === "success"
                                                 ? "border-emerald-500/30 bg-emerald-950/40 text-emerald-400"
@@ -466,46 +470,61 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
                                 <div className="rounded-2xl border border-cyan-500/20 bg-cyan-950/15 p-4 flex items-center gap-3">
                                     <ShieldCheck className="h-6 w-6 text-cyan-400 shrink-0" />
                                     <div>
-                                        <p className="text-xs font-bold text-cyan-300 uppercase tracking-wider">Credenciais & Segurança</p>
-                                        <p className="text-[11px] text-zinc-400">Altere sua senha de acesso a qualquer momento com segurança.</p>
+                                        <p className="text-xs font-bold text-cyan-300 uppercase tracking-wider">
+                                            {hasPassword ? "Credenciais & Segurança" : "Definir senha inicial"}
+                                        </p>
+                                        <p className="text-xs text-zinc-400">
+                                            {hasPassword
+                                                ? "Altere sua senha de acesso a qualquer momento com segurança."
+                                                : "Sua conta está conectada via Google e ainda não possui senha local. Defina uma senha inicial para acessar também com e-mail e senha."}
+                                        </p>
                                     </div>
                                 </div>
 
-                                <div className="space-y-2">
-                                    <Label htmlFor="current-password" className="text-xs font-bold uppercase tracking-wider text-zinc-300">
-                                        Senha Atual
-                                    </Label>
-                                    <div className="relative">
-                                        <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" />
-                                        <Input
-                                            id="current-password"
-                                            type={showCurrentPassword ? "text" : "password"}
-                                            placeholder="Digite sua senha atual"
-                                            value={currentPassword}
-                                            onChange={(e) => setCurrentPassword(e.target.value)}
-                                            className="h-11 pl-10 pr-10 bg-zinc-900/90 border-white/10 text-white placeholder:text-zinc-600 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 rounded-xl text-sm"
-                                            required
-                                        />
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowCurrentPassword(!showCurrentPassword)}
-                                            className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white transition-colors"
-                                            aria-label={showCurrentPassword ? "Ocultar senha atual" : "Exibir senha atual"}
-                                        >
-                                            {showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                                        </button>
+                                {hasPassword && (
+                                    <div className="space-y-2">
+                                        <Label htmlFor="current-password" className="text-xs font-bold uppercase tracking-wider text-zinc-300">
+                                            Senha Atual
+                                        </Label>
+                                        <div className="relative">
+                                            <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" />
+                                            <Input
+                                                id="current-password"
+                                                type={showCurrentPassword ? "text" : "password"}
+                                                autoComplete="current-password"
+                                                placeholder="Digite sua senha atual"
+                                                value={currentPassword}
+                                                onChange={(e) => setCurrentPassword(e.target.value)}
+                                                className="h-11 pl-10 pr-10 bg-zinc-900/90 border-white/10 text-white placeholder:text-zinc-600 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 rounded-xl text-sm"
+                                                required
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowCurrentPassword(!showCurrentPassword)}
+                                                className="absolute right-3.5 top-1/2 -translate-y-1/2 rounded-md text-zinc-500 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+                                                aria-label={showCurrentPassword ? "Ocultar senha atual" : "Exibir senha atual"}
+                                                aria-pressed={showCurrentPassword}
+                                            >
+                                                {showCurrentPassword ? (
+                                                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                                                ) : (
+                                                    <Eye className="h-4 w-4" aria-hidden="true" />
+                                                )}
+                                            </button>
+                                        </div>
                                     </div>
-                                </div>
+                                )}
 
                                 <div className="space-y-2">
                                     <Label htmlFor="new-password" className="text-xs font-bold uppercase tracking-wider text-zinc-300">
-                                        Nova Senha
+                                        {hasPassword ? "Nova Senha" : "Senha Inicial"}
                                     </Label>
                                     <div className="relative">
                                         <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" />
                                         <Input
                                             id="new-password"
                                             type={showPassword ? "text" : "password"}
+                                            autoComplete="new-password"
                                             placeholder="Digite no mínimo 6 caracteres"
                                             value={newPassword}
                                             onChange={(e) => setNewPassword(e.target.value)}
@@ -515,10 +534,15 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
                                         <button
                                             type="button"
                                             onClick={() => setShowPassword(!showPassword)}
-                                            className="absolute right-3.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white transition-colors"
+                                            className="absolute right-3.5 top-1/2 -translate-y-1/2 rounded-md text-zinc-500 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
                                             aria-label={showPassword ? "Ocultar senha" : "Exibir senha"}
+                                            aria-pressed={showPassword}
                                         >
-                                            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                            {showPassword ? (
+                                                <EyeOff className="h-4 w-4" aria-hidden="true" />
+                                            ) : (
+                                                <Eye className="h-4 w-4" aria-hidden="true" />
+                                            )}
                                         </button>
                                     </div>
 
@@ -530,7 +554,7 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
                                                 <div className={`h-1.5 flex-1 rounded-full transition-all duration-300 ${pStrength.score >= 2 ? pStrength.color : "bg-zinc-800"}`} />
                                                 <div className={`h-1.5 flex-1 rounded-full transition-all duration-300 ${pStrength.score >= 3 ? pStrength.color : "bg-zinc-800"}`} />
                                             </div>
-                                            <p className="text-[11px] font-semibold text-zinc-400 text-right">
+                                            <p className="text-xs font-semibold text-zinc-400 text-right">
                                                 Força da Senha: <span className={pStrength.text}>{pStrength.label}</span>
                                             </p>
                                         </div>
@@ -540,6 +564,8 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
                                 {/* Feedback Message */}
                                 {passwordMessage && (
                                     <div
+                                        role={passwordMessage.type === "error" ? "alert" : "status"}
+                                        aria-live="polite"
                                         className={`flex items-center gap-2.5 rounded-xl border p-3 text-xs font-semibold animate-in fade-in slide-in-from-top-1 ${
                                             passwordMessage.type === "success"
                                                 ? "border-emerald-500/30 bg-emerald-950/40 text-emerald-400"
@@ -563,12 +589,12 @@ export function SettingsModal({ open, onOpenChange, user }: SettingsModalProps) 
                                     {isPending ? (
                                         <>
                                             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                            Atualizando Senha...
+                                            {hasPassword ? "Atualizando Senha..." : "Definindo Senha..."}
                                         </>
                                     ) : (
                                         <>
                                             <Lock className="mr-2 h-4 w-4" />
-                                            Atualizar Senha
+                                            {hasPassword ? "Atualizar Senha" : "Definir Senha Inicial"}
                                         </>
                                     )}
                                 </Button>

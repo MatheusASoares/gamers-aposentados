@@ -46,9 +46,12 @@ test.describe("Item 2.1 — Bloqueio de Escalação de Privilégio no Callback J
         ai_cooldown_until: null,
         equipped_title: "Mestre Lendário",
         username: "hacked_user",
+        token_version: createdUser.token_version,
       };
 
       const hydrated = await hydrateTokenFromDatabase(forgedToken);
+      expect(hydrated).not.toBeNull();
+      if (!hydrated) throw new Error("Expected hydrated token");
       expect(hydrated.role).toBe("MEMBER");
       expect(hydrated.notice_board_tokens).toBe(1);
       expect(hydrated.ai_cooldown_until).toBe(cooldownUntil.toISOString());
@@ -65,6 +68,8 @@ test.describe("Item 2.1 — Bloqueio de Escalação de Privilégio no Callback J
       });
 
       const refreshed = await hydrateTokenFromDatabase(hydrated);
+      expect(refreshed).not.toBeNull();
+      if (!refreshed) throw new Error("Expected refreshed token");
       expect(refreshed.equipped_title).toBe("Caçador de Backlog");
       expect(refreshed.image).toBe("/uploads/avatar.png");
       expect(refreshed.role).toBe("MEMBER");

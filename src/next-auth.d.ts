@@ -14,6 +14,7 @@ declare module "next-auth" {
             equipped_frame?: string | null;
             equipped_banner?: string | null;
             equipped_theme?: string | null;
+            hasPassword?: boolean;
         } & DefaultSession["user"];
     }
 
@@ -28,6 +29,8 @@ declare module "next-auth" {
         equipped_frame?: string | null;
         equipped_banner?: string | null;
         equipped_theme?: string | null;
+        token_version?: number;
+        hasPassword?: boolean;
     }
 }
 
@@ -43,6 +46,9 @@ declare module "next-auth/jwt" {
         equipped_frame?: string | null;
         equipped_banner?: string | null;
         equipped_theme?: string | null;
+        token_version?: number;
+        lastSyncedAt?: number;
+        hasPassword?: boolean;
     }
 }
 
