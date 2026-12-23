@@ -111,6 +111,11 @@ export const uploadRateLimiter = new InMemoryRateLimiter();
  */
 export const dealsRefreshRateLimiter = new InMemoryRateLimiter();
 
+/**
+ * Instância singleton dedicada para tentativas de convite e lookup público de guildas
+ */
+export const guildInviteRateLimiter = new InMemoryRateLimiter();
+
 const FALLBACK_CLIENT_IP = "unknown";
 const CLIENT_IP_PATTERN = /^[0-9a-fA-F:.]{2,45}$/;
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link2, Sparkles, Loader2 } from "lucide-react";
 import {
     Dialog,
@@ -10,6 +10,7 @@ import {
     DialogDescription,
 } from "@/components/ui/dialog";
 import { joinGuildByInviteCode } from "@/app/lib/guild-actions";
+import { GUILD_INVITE_CODE_MAX } from "@/lib/guild-validation";
 import { useRouter } from "next/navigation";
 
 interface JoinGuildModalProps {
@@ -22,6 +23,22 @@ export function JoinGuildModal({ isOpen, onClose }: JoinGuildModalProps) {
     const [inviteCode, setInviteCode] = useState("");
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+
+    const resetForm = () => {
+        setInviteCode("");
+        setError(null);
+    };
+
+    const handleClose = () => {
+        resetForm();
+        onClose();
+    };
+
+    useEffect(() => {
+        if (isOpen) {
+            resetForm();
+        }
+    }, [isOpen]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -37,8 +54,7 @@ export function JoinGuildModal({ isOpen, onClose }: JoinGuildModalProps) {
         try {
             const res = await joinGuildByInviteCode(cleanCode);
             if (res.success) {
-                onClose();
-                setInviteCode("");
+                handleClose();
                 router.refresh();
             } else {
                 setError(res.error || "Código de convite inválido.");
@@ -51,7 +67,7 @@ export function JoinGuildModal({ isOpen, onClose }: JoinGuildModalProps) {
     };
 
     return (
-        <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+        <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
             <DialogContent className="max-w-md border border-theme bg-theme-card p-6 backdrop-blur-xl shadow-[0_0_40px_var(--theme-glow)]">
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2 text-lg font-black uppercase tracking-wider text-white">
@@ -65,21 +81,28 @@ export function JoinGuildModal({ isOpen, onClose }: JoinGuildModalProps) {
 
                 <form onSubmit={handleSubmit} className="space-y-4 mt-2">
                     {error && (
-                        <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-xs font-bold text-red-400">
+                        <div
+                            role="alert"
+                            className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-xs font-bold text-red-400"
+                        >
                             {error}
                         </div>
                     )}
 
                     <div className="space-y-1.5">
-                        <label className="text-xs font-black uppercase tracking-wider text-zinc-300">
+                        <label
+                            htmlFor="join-guild-invite-code"
+                            className="text-xs font-black uppercase tracking-wider text-zinc-300"
+                        >
                             Código de Convite
                         </label>
                         <input
+                            id="join-guild-invite-code"
                             type="text"
                             value={inviteCode}
                             onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
                             placeholder="Ex: FUNDADORES, CYBER1234..."
-                            maxLength={20}
+                            maxLength={GUILD_INVITE_CODE_MAX}
                             disabled={isLoading}
                             className="w-full font-mono text-center tracking-widest uppercase rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-3 text-base font-black text-amber-400 placeholder-zinc-600 focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500 transition-all"
                             required
@@ -90,7 +113,7 @@ export function JoinGuildModal({ isOpen, onClose }: JoinGuildModalProps) {
                     <div className="flex items-center justify-end gap-2.5 pt-2">
                         <button
                             type="button"
-                            onClick={onClose}
+                            onClick={handleClose}
                             disabled={isLoading}
                             className="rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-400 hover:text-white transition-all"
                         >

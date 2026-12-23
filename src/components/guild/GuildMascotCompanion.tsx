@@ -1,14 +1,48 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { Sparkles, Zap, Leaf, Beer, Flame, Crown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { GuildRewardItem, MascotThemeConfig } from "@/lib/constants/guild-rewards";
+import {
+  resolveMascotMediaSources,
+  shouldEnableMascotParallax,
+} from "@/lib/guild-client-ux";
+
+const FINE_POINTER_QUERY = "(pointer: fine)";
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+
+function createMediaQueryStore(query: string) {
+  const subscribe = (onStoreChange: () => void) => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return () => {};
+    }
+    const mediaQueryList = window.matchMedia(query);
+    if (typeof mediaQueryList.addEventListener === "function") {
+      mediaQueryList.addEventListener("change", onStoreChange);
+      return () => mediaQueryList.removeEventListener("change", onStoreChange);
+    }
+    return () => {};
+  };
+
+  const getSnapshot = () => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return false;
+    }
+    return window.matchMedia(query).matches;
+  };
+
+  const getServerSnapshot = () => false;
+
+  return { subscribe, getSnapshot, getServerSnapshot };
+}
+
+const finePointerStore = createMediaQueryStore(FINE_POINTER_QUERY);
+const reducedMotionStore = createMediaQueryStore(REDUCED_MOTION_QUERY);
 
 interface GuildMascotCompanionProps {
   mascot: GuildRewardItem | null;
-  guildLevel: number;
   className?: string;
   size?: "sm" | "md" | "lg" | "xl";
   interactive?: boolean;
@@ -29,18 +63,18 @@ function MascotSpeechIcon({
 
   switch (iconName) {
     case "Zap":
-      return <Zap {...iconProps} className={cn(iconProps.className, "animate-pulse")} />;
+      return <Zap {...iconProps} className={cn(iconProps.className, "animate-pulse motion-reduce:animate-none")} />;
     case "Leaf":
-      return <Leaf {...iconProps} className={cn(iconProps.className, "animate-bounce")} />;
+      return <Leaf {...iconProps} className={cn(iconProps.className, "animate-bounce motion-reduce:animate-none")} />;
     case "Beer":
-      return <Beer {...iconProps} className={cn(iconProps.className, "animate-pulse")} />;
+      return <Beer {...iconProps} className={cn(iconProps.className, "animate-pulse motion-reduce:animate-none")} />;
     case "Flame":
-      return <Flame {...iconProps} className={cn(iconProps.className, "animate-pulse")} />;
+      return <Flame {...iconProps} className={cn(iconProps.className, "animate-pulse motion-reduce:animate-none")} />;
     case "Crown":
-      return <Crown {...iconProps} className={cn(iconProps.className, "animate-bounce")} />;
+      return <Crown {...iconProps} className={cn(iconProps.className, "animate-bounce motion-reduce:animate-none")} />;
     case "Sparkles":
     default:
-      return <Sparkles {...iconProps} className={cn(iconProps.className, "animate-spin-slow")} />;
+      return <Sparkles {...iconProps} className={cn(iconProps.className, "animate-spin-slow motion-reduce:animate-none")} />;
   }
 }
 
@@ -61,6 +95,23 @@ export function GuildMascotCompanion({
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
+
+  const hasFinePointer = useSyncExternalStore(
+    finePointerStore.subscribe,
+    finePointerStore.getSnapshot,
+    finePointerStore.getServerSnapshot
+  );
+  const prefersReducedMotion = useSyncExternalStore(
+    reducedMotionStore.subscribe,
+    reducedMotionStore.getSnapshot,
+    reducedMotionStore.getServerSnapshot
+  );
+  const effectiveAnimated = animated && !prefersReducedMotion;
+  const enableParallax = shouldEnableMascotParallax({
+    interactive,
+    hasFinePointer,
+    prefersReducedMotion,
+  });
 
   const hasImageError = Boolean(mascot?.id && imageErrorMascotId === mascot.id);
   const hasVideoError = Boolean(mascot?.id && videoErrorMascotId === mascot.id);
@@ -173,9 +224,14 @@ export function GuildMascotCompanion({
     };
   }, []);
 
-  // Parallax Mouse 3D Tilt (direct DOM update via requestAnimationFrame, zero React re-renders)
+  // Parallax Mouse 3D Tilt (fine pointers without reduced-motion preference)
   useEffect(() => {
-    if (!interactive) return;
+    if (!enableParallax) {
+      if (parallaxRef.current) {
+        parallaxRef.current.style.transform = "perspective(600px) rotateY(0deg) rotateX(0deg)";
+      }
+      return;
+    }
 
     const handleMouseMove = (e: MouseEvent) => {
       if (!containerRef.current || !parallaxRef.current) return;
@@ -207,7 +263,7 @@ export function GuildMascotCompanion({
         rafRef.current = null;
       }
     };
-  }, [interactive]);
+  }, [enableParallax]);
 
   const handlePoke = (e: React.MouseEvent | React.KeyboardEvent) => {
     e.stopPropagation();
@@ -258,7 +314,7 @@ export function GuildMascotCompanion({
               boxShadow: `0 0 25px ${theme.glowColor}, inset 0 0 12px ${theme.glowColor}`,
             }}
             className={cn(
-              "absolute right-[102%] sm:right-[105%] top-0 sm:top-2 z-50 flex items-start sm:items-center gap-1.5 sm:gap-2.5 rounded-2xl border bg-zinc-950/95 px-3.5 py-2 sm:px-4 sm:py-2.5 text-[11px] sm:text-xs md:text-sm font-bold backdrop-blur-xl w-max max-w-[190px] sm:max-w-[300px] text-left leading-snug animate-fade-in",
+              "absolute right-[102%] sm:right-[105%] top-0 sm:top-2 z-50 flex items-start sm:items-center gap-1.5 sm:gap-2.5 rounded-2xl border bg-zinc-950/95 px-3.5 py-2 sm:px-4 sm:py-2.5 text-xs md:text-sm font-bold backdrop-blur-xl w-max max-w-[190px] sm:max-w-[300px] text-left leading-snug break-words animate-fade-in",
               theme.borderColor,
               theme.textColor
             )}
@@ -279,7 +335,7 @@ export function GuildMascotCompanion({
               boxShadow: `0 0 25px ${theme.glowColor}, inset 0 0 12px ${theme.glowColor}`,
             }}
             className={cn(
-              "absolute -top-16 sm:-top-20 z-50 left-1/2 -translate-x-1/2 flex items-center gap-1.5 sm:gap-2.5 rounded-2xl border bg-zinc-950/95 px-3.5 py-2 sm:px-4 sm:py-2.5 text-[11px] sm:text-xs md:text-sm font-bold backdrop-blur-xl w-max max-w-[220px] sm:max-w-[320px] text-center leading-snug animate-fade-in",
+              "absolute -top-16 sm:-top-20 z-50 left-1/2 -translate-x-1/2 flex items-center gap-1.5 sm:gap-2.5 rounded-2xl border bg-zinc-950/95 px-3.5 py-2 sm:px-4 sm:py-2.5 text-xs md:text-sm font-bold backdrop-blur-xl w-max max-w-[220px] sm:max-w-[320px] text-center leading-snug break-words animate-fade-in",
               theme.borderColor,
               theme.textColor
             )}
@@ -312,7 +368,7 @@ export function GuildMascotCompanion({
         <div
           className={cn(
             "relative flex items-center justify-center",
-            animated ? "animate-mascot-idle" : ""
+            effectiveAnimated ? "animate-mascot-idle motion-reduce:animate-none" : ""
           )}
         >
           {/* Ambient Glow Aura */}
@@ -320,7 +376,7 @@ export function GuildMascotCompanion({
             style={{ backgroundColor: theme.glowColor }}
             className={cn(
               "pointer-events-none absolute inset-0 -z-10 rounded-full opacity-35 blur-xl",
-              animated ? "animate-pulse" : ""
+              effectiveAnimated ? "animate-pulse motion-reduce:animate-none" : ""
             )}
           />
 
@@ -340,21 +396,16 @@ export function GuildMascotCompanion({
               dimensions
             )}
           >
-            {/* Animated Mascot (Transparent WebM Video or Static PNG) */}
+            {/* Animated Mascot (Transparent WebM/MP4 Video or Static PNG) */}
             {!hasImageError ? (
               (() => {
-                const baseAssetPath = mascot.assetUrl
-                  ? mascot.assetUrl.replace(/\.(webm|mp4|png|webp)$/i, "")
-                  : "/assets/guild/mascots/kuro-bot";
-                const videoWebmSrc = `${baseAssetPath}.webm`;
-                const videoMp4Src = `${baseAssetPath}.mp4`;
-                const imagePngSrc = `${baseAssetPath}.png`;
+                const { baseAssetPath, videoWebmSrc, videoMp4Src, imagePngSrc } =
+                  resolveMascotMediaSources(mascot.assetUrl);
 
-                if (animated && !hasVideoError) {
+                if (effectiveAnimated && !hasVideoError) {
                   return (
                     <video
-                      key={`mascot-video-${mascot.id}-${videoWebmSrc}`}
-                      src={videoWebmSrc}
+                      key={`mascot-video-${mascot.id}-${baseAssetPath}`}
                       autoPlay
                       loop
                       muted
@@ -363,7 +414,11 @@ export function GuildMascotCompanion({
                       className="h-full w-full object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.9)] filter transition-all duration-300 group-hover:drop-shadow-[0_0_25px_var(--theme-primary)]"
                     >
                       <source src={videoWebmSrc} type="video/webm" />
-                      <source src={videoMp4Src} type="video/mp4" />
+                      <source
+                        src={videoMp4Src}
+                        type="video/mp4"
+                        onError={() => setVideoErrorMascotId(mascot.id)}
+                      />
                     </video>
                   );
                 }
@@ -384,7 +439,7 @@ export function GuildMascotCompanion({
               })()
             ) : (
               <div className="flex h-full w-full items-center justify-center rounded-2xl border border-theme bg-theme-card p-3 text-theme-primary shadow-[0_0_20px_var(--theme-glow)]">
-                <Sparkles className="h-10 w-10 animate-pulse text-theme-primary" />
+                <Sparkles className="h-10 w-10 animate-pulse motion-reduce:animate-none text-theme-primary" />
               </div>
             )}
           </div>
@@ -398,7 +453,7 @@ export function GuildMascotCompanion({
           className={cn(
             "mx-auto rounded-full blur-sm pointer-events-none transition-all duration-300 opacity-70",
             size === "sm" ? "h-2 w-14 mt-1" : size === "md" ? "h-2.5 w-24 mt-1.5" : size === "lg" ? "h-3 w-32 mt-2" : "h-3.5 w-40 mt-2.5",
-            animated ? "animate-mascot-shadow" : ""
+            effectiveAnimated ? "animate-mascot-shadow motion-reduce:animate-none" : ""
           )}
         />
       </div>

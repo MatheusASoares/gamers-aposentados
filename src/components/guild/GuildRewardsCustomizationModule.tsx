@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition, type KeyboardEvent } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import {
@@ -32,15 +32,24 @@ import {
   GuildRewardItem,
   GuildRewardType,
   isGuildRewardUnlocked,
+  resolveGuildCosmetic,
 } from "@/lib/constants/guild-rewards";
 import { equipGuildCosmeticsAction } from "@/app/lib/guild-gamification-actions";
 import { BannerFxOverlay } from "@/components/profile/banner-fx-overlay";
 import { GuildMascotCompanion } from "./GuildMascotCompanion";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
 interface GuildRewardsCustomizationModuleProps {
+  guildId: string;
   guildLevel: number;
-  guildName: string;
   isLeader: boolean;
   equippedBanner: string | null;
   equippedEmblem: string | null;
@@ -48,7 +57,14 @@ interface GuildRewardsCustomizationModuleProps {
   equippedMascot?: string | null;
 }
 
+type OptimisticCosmeticSlot = {
+  guildId: string;
+  baseValue: string | null;
+  equippedValue: string;
+};
+
 export function GuildRewardsCustomizationModule({
+  guildId,
   guildLevel,
   isLeader,
   equippedBanner,
@@ -58,12 +74,18 @@ export function GuildRewardsCustomizationModule({
 }: GuildRewardsCustomizationModuleProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<GuildRewardType>("MASCOT");
-  
-  // Current active state
-  const [currentEmblem, setCurrentEmblem] = useState<string | null>(equippedEmblem);
-  const [currentBanner, setCurrentBanner] = useState<string | null>(equippedBanner);
-  const [currentTitle, setCurrentTitle] = useState<string | null>(equippedTitle);
-  const [currentMascot, setCurrentMascot] = useState<string | null>(equippedMascot ?? null);
+  const tabRefs = useRef<Partial<Record<GuildRewardType, HTMLButtonElement | null>>>({});
+
+  // Optimistic equipped overlay scoped to guildId + server base value
+  const [optimisticEquipped, setOptimisticEquipped] = useState<
+    Partial<Record<GuildRewardType, OptimisticCosmeticSlot>>
+  >({});
+
+  // Inline error feedback scoped to guildId
+  const [actionErrorState, setActionErrorState] = useState<{
+    guildId: string;
+    message: string;
+  } | null>(null);
 
   // Fullscreen inspect modal for banners
   const [inspectBanner, setInspectBanner] = useState<GuildRewardItem | null>(null);
@@ -71,10 +93,68 @@ export function GuildRewardsCustomizationModule({
   const [loadingName, setLoadingName] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
+  const resolveEquipped = (
+    type: GuildRewardType,
+    serverValue: string | null
+  ): string | null => {
+    const slot = optimisticEquipped[type];
+    if (slot && slot.guildId === guildId && slot.baseValue === serverValue) {
+      return slot.equippedValue;
+    }
+    return serverValue;
+  };
+
+  const currentEmblem = resolveEquipped("EMBLEM", equippedEmblem);
+  const currentBanner = resolveEquipped("BANNER", equippedBanner);
+  const currentTitle = resolveEquipped("TITLE", equippedTitle);
+  const currentMascot = resolveEquipped("MASCOT", equippedMascot ?? null);
+  const equippedMascotItem = resolveGuildCosmetic("MASCOT", currentMascot);
+  const equippedBannerItem = resolveGuildCosmetic("BANNER", currentBanner);
+  const equippedEmblemItem = resolveGuildCosmetic("EMBLEM", currentEmblem);
+  const equippedTitleItem = resolveGuildCosmetic("TITLE", currentTitle);
+  const actionError =
+    actionErrorState?.guildId === guildId ? actionErrorState.message : null;
+
   const emblemsList = GUILD_REWARDS_CATALOG.filter((i) => i.type === "EMBLEM");
   const bannersList = GUILD_REWARDS_CATALOG.filter((i) => i.type === "BANNER");
   const titlesList = GUILD_REWARDS_CATALOG.filter((i) => i.type === "TITLE");
   const mascotsList = GUILD_REWARDS_CATALOG.filter((i) => i.type === "MASCOT");
+
+  const WARDROBE_TABS: Array<{
+    type: GuildRewardType;
+    label: string;
+    count: number;
+    icon: typeof Cat;
+  }> = [
+    { type: "MASCOT", label: "Mascotes", count: mascotsList.length, icon: Cat },
+    { type: "BANNER", label: "Banners", count: bannersList.length, icon: ImageIcon },
+    { type: "EMBLEM", label: "Brasões", count: emblemsList.length, icon: Shield },
+    { type: "TITLE", label: "Títulos", count: titlesList.length, icon: Scroll },
+  ];
+
+  const handleTabKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    currentIndex: number
+  ) => {
+    const total = WARDROBE_TABS.length;
+    let nextIndex: number | null = null;
+
+    if (event.key === "ArrowRight") {
+      nextIndex = (currentIndex + 1) % total;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (currentIndex - 1 + total) % total;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = total - 1;
+    }
+
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextTab = WARDROBE_TABS[nextIndex].type;
+    setActiveTab(nextTab);
+    tabRefs.current[nextTab]?.focus();
+  };
 
   const getRarityStyle = (rarity: GuildRewardItem["rarity"]) => {
     switch (rarity) {
@@ -137,30 +217,57 @@ export function GuildRewardsCustomizationModule({
 
   const handleDirectEquip = (item: GuildRewardItem) => {
     if (!isLeader) return;
+    setActionErrorState(null);
     setLoadingName(item.name);
     startTransition(async () => {
-      const payload: { banner?: string | null; emblem?: string | null; title?: string | null; mascot?: string | null } = {};
+      const payload: {
+        guildId: string;
+        banner?: string | null;
+        emblem?: string | null;
+        title?: string | null;
+        mascot?: string | null;
+      } = { guildId };
+      let serverBaseValue: string | null = null;
       if (item.type === "BANNER") {
         payload.banner = item.name;
+        serverBaseValue = equippedBanner;
       } else if (item.type === "EMBLEM") {
         payload.emblem = item.name;
+        serverBaseValue = equippedEmblem;
       } else if (item.type === "TITLE") {
         payload.title = item.name;
+        serverBaseValue = equippedTitle;
       } else if (item.type === "MASCOT") {
         payload.mascot = item.name;
+        serverBaseValue = equippedMascot ?? null;
       }
 
-      const res = await equipGuildCosmeticsAction(payload);
-      if (res.success) {
-        if (item.type === "BANNER") setCurrentBanner(item.name);
-        if (item.type === "EMBLEM") setCurrentEmblem(item.name);
-        if (item.type === "TITLE") setCurrentTitle(item.name);
-        if (item.type === "MASCOT") setCurrentMascot(item.name);
-        router.refresh();
-      } else {
-        alert(res.error || "Erro ao equipar recompensa.");
+      try {
+        const res = await equipGuildCosmeticsAction(payload);
+        if (res.success) {
+          setOptimisticEquipped((prev) => ({
+            ...prev,
+            [item.type]: {
+              guildId,
+              baseValue: serverBaseValue,
+              equippedValue: item.name,
+            },
+          }));
+          router.refresh();
+        } else {
+          setActionErrorState({
+            guildId,
+            message: res.error || "Erro ao equipar recompensa.",
+          });
+        }
+      } catch {
+        setActionErrorState({
+          guildId,
+          message: "Falha na comunicação com o servidor ao equipar recompensa.",
+        });
+      } finally {
+        setLoadingName(null);
       }
-      setLoadingName(null);
     });
   };
 
@@ -190,67 +297,73 @@ export function GuildRewardsCustomizationModule({
         </div>
 
         {/* Responsive Dual-Paradigm Tabs Navigation (Symmetrical 2x2 on Mobile, Sleek 4x1 on Desktop) */}
-        <div className="grid grid-cols-2 gap-1.5 w-full rounded-2xl border border-white/10 bg-zinc-900/90 p-1.5 backdrop-blur-md md:flex md:w-auto md:items-center md:rounded-full">
-          <button
-            onClick={() => setActiveTab("MASCOT")}
-            className={cn(
-              "flex items-center justify-center gap-2 rounded-xl md:rounded-full px-3 sm:px-4 md:px-5 py-2.5 md:py-2 text-xs font-black uppercase tracking-wider transition-all duration-200 active:scale-95",
-              activeTab === "MASCOT"
-                ? "bg-[#bd0df2] text-white shadow-[0_0_15px_rgba(189,13,242,0.4)]"
-                : "text-zinc-400 hover:text-white hover:bg-white/5"
-            )}
-          >
-            <Cat className="h-4 w-4 shrink-0" />
-            <span>Mascotes ({mascotsList.length})</span>
-          </button>
+        <div
+          role="tablist"
+          aria-label="Categorias do Armário de Recompensas"
+          className="grid grid-cols-2 gap-1.5 w-full rounded-2xl border border-white/10 bg-zinc-900/90 p-1.5 backdrop-blur-md md:flex md:w-auto md:items-center md:rounded-full"
+        >
+          {WARDROBE_TABS.map((tab, index) => {
+            const TabIcon = tab.icon;
+            const isSelected = activeTab === tab.type;
+            const tabKey = tab.type.toLowerCase();
 
-          <button
-            onClick={() => setActiveTab("BANNER")}
-            className={cn(
-              "flex items-center justify-center gap-2 rounded-xl md:rounded-full px-3 sm:px-4 md:px-5 py-2.5 md:py-2 text-xs font-black uppercase tracking-wider transition-all duration-200 active:scale-95",
-              activeTab === "BANNER"
-                ? "bg-[#bd0df2] text-white shadow-[0_0_15px_rgba(189,13,242,0.4)]"
-                : "text-zinc-400 hover:text-white hover:bg-white/5"
-            )}
-          >
-            <ImageIcon className="h-4 w-4 shrink-0" />
-            <span>Banners ({bannersList.length})</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("EMBLEM")}
-            className={cn(
-              "flex items-center justify-center gap-2 rounded-xl md:rounded-full px-3 sm:px-4 md:px-5 py-2.5 md:py-2 text-xs font-black uppercase tracking-wider transition-all duration-200 active:scale-95",
-              activeTab === "EMBLEM"
-                ? "bg-[#bd0df2] text-white shadow-[0_0_15px_rgba(189,13,242,0.4)]"
-                : "text-zinc-400 hover:text-white hover:bg-white/5"
-            )}
-          >
-            <Shield className="h-4 w-4 shrink-0" />
-            <span>Brasões ({emblemsList.length})</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("TITLE")}
-            className={cn(
-              "flex items-center justify-center gap-2 rounded-xl md:rounded-full px-3 sm:px-4 md:px-5 py-2.5 md:py-2 text-xs font-black uppercase tracking-wider transition-all duration-200 active:scale-95",
-              activeTab === "TITLE"
-                ? "bg-[#bd0df2] text-white shadow-[0_0_15px_rgba(189,13,242,0.4)]"
-                : "text-zinc-400 hover:text-white hover:bg-white/5"
-            )}
-          >
-            <Scroll className="h-4 w-4 shrink-0" />
-            <span>Títulos ({titlesList.length})</span>
-          </button>
+            return (
+              <button
+                key={tab.type}
+                ref={(el) => {
+                  tabRefs.current[tab.type] = el;
+                }}
+                type="button"
+                id={`wardrobe-tab-${tabKey}`}
+                role="tab"
+                aria-selected={isSelected}
+                aria-controls={`wardrobe-panel-${tabKey}`}
+                tabIndex={isSelected ? 0 : -1}
+                onClick={() => setActiveTab(tab.type)}
+                onKeyDown={(event) => handleTabKeyDown(event, index)}
+                className={cn(
+                  "flex items-center justify-center gap-2 rounded-xl md:rounded-full px-3 sm:px-4 md:px-5 py-2.5 md:py-2 text-xs font-black uppercase tracking-wider transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900",
+                  isSelected
+                    ? "bg-[#bd0df2] text-white shadow-[0_0_15px_rgba(189,13,242,0.4)]"
+                    : "text-zinc-400 hover:text-white hover:bg-white/5"
+                )}
+              >
+                <TabIcon className="h-4 w-4 shrink-0" />
+                <span>{tab.label} ({tab.count})</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
+      {actionError && (
+        <div
+          role="alert"
+          className="relative z-10 mb-6 flex items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs font-bold text-rose-300"
+        >
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionErrorState(null)}
+            aria-label="Fechar aviso de erro"
+            className="shrink-0 rounded-lg p-1 text-rose-300 hover:bg-rose-500/20 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* TAB 1: MASCOTES DA GUILDA (VIVOS & INTERATIVOS) */}
       {activeTab === "MASCOT" && (
-        <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div
+          id="wardrobe-panel-mascot"
+          role="tabpanel"
+          aria-labelledby="wardrobe-tab-mascot"
+          className="relative z-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
+        >
           {mascotsList.map((item) => {
             const isUnlocked = isGuildRewardUnlocked(item.level, guildLevel);
-            const isEquipped = currentMascot === item.name || currentMascot === item.assetUrl;
+            const isEquipped = equippedMascotItem?.id === item.id;
             const isLoading = loadingName === item.name && isPending;
 
             return (
@@ -289,7 +402,6 @@ export function GuildRewardsCustomizationModule({
                     <GuildMascotCompanion
                       key={`wardrobe-mascot-${item.id}`}
                       mascot={item}
-                      guildLevel={guildLevel}
                       size="md"
                       interactive={false}
                       animated={false}
@@ -318,7 +430,7 @@ export function GuildRewardsCustomizationModule({
                       type="button"
                       disabled={!isLeader || isLoading}
                       onClick={() => handleDirectEquip(item)}
-                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#bd0df2] py-2.5 px-4 text-xs font-black uppercase tracking-wider text-white hover:bg-[#a60cd5] transition-all shadow-[0_0_15px_rgba(189,13,242,0.3)] disabled:opacity-50 w-full"
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#bd0df2] py-2.5 px-4 text-xs font-black uppercase tracking-wider text-white hover:bg-[#a60cd5] transition-all shadow-[0_0_15px_rgba(189,13,242,0.3)] disabled:opacity-50 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
                     >
                       {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : isLeader ? "Equipar Mascote" : "Apenas Líder"}
                     </button>
@@ -332,10 +444,15 @@ export function GuildRewardsCustomizationModule({
 
       {/* TAB 2: BANNERS PANORÂMICOS (4:1 Aspect Ratio) */}
       {activeTab === "BANNER" && (
-        <div className="relative z-10 grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div
+          id="wardrobe-panel-banner"
+          role="tabpanel"
+          aria-labelledby="wardrobe-tab-banner"
+          className="relative z-10 grid grid-cols-1 lg:grid-cols-2 gap-6"
+        >
           {bannersList.map((item) => {
             const isUnlocked = isGuildRewardUnlocked(item.level, guildLevel);
-            const isEquipped = currentBanner === item.name || currentBanner === item.assetUrl;
+            const isEquipped = equippedBannerItem?.id === item.id;
             const isLoading = loadingName === item.name && isPending;
 
             return (
@@ -393,7 +510,8 @@ export function GuildRewardsCustomizationModule({
                     <button
                       type="button"
                       onClick={() => setInspectBanner(item)}
-                      className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/20 bg-black/60 px-2.5 py-1 text-xs font-bold text-white opacity-0 group-hover:opacity-100 transition-all backdrop-blur-md hover:bg-black/80"
+                      aria-label={`Visualizar banner ${item.name} em tela cheia (HD)`}
+                      className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/20 bg-black/70 px-3 py-1.5 text-xs font-bold text-white opacity-100 md:opacity-80 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 transition-all backdrop-blur-md hover:bg-black/90"
                       title="Visualizar em Tela Cheia"
                     >
                       <Maximize2 className="h-3.5 w-3.5" />
@@ -425,7 +543,7 @@ export function GuildRewardsCustomizationModule({
                       type="button"
                       disabled={!isLeader || isLoading}
                       onClick={() => handleDirectEquip(item)}
-                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#bd0df2] py-2.5 px-4 text-xs font-black uppercase tracking-wider text-white hover:bg-[#a60cd5] transition-all shadow-[0_0_15px_rgba(189,13,242,0.3)] disabled:opacity-50 w-full"
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#bd0df2] py-2.5 px-4 text-xs font-black uppercase tracking-wider text-white hover:bg-[#a60cd5] transition-all shadow-[0_0_15px_rgba(189,13,242,0.3)] disabled:opacity-50 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
                     >
                       {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : isLeader ? "Equipar na Sede" : "Apenas Líder"}
                     </button>
@@ -439,10 +557,15 @@ export function GuildRewardsCustomizationModule({
 
       {/* TAB 3: BRASÕES DE HONRA (EMBLEMS) */}
       {activeTab === "EMBLEM" && (
-        <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div
+          id="wardrobe-panel-emblem"
+          role="tabpanel"
+          aria-labelledby="wardrobe-tab-emblem"
+          className="relative z-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5"
+        >
           {emblemsList.map((item) => {
             const isUnlocked = isGuildRewardUnlocked(item.level, guildLevel);
-            const isEquipped = currentEmblem === item.name;
+            const isEquipped = equippedEmblemItem?.id === item.id;
             const isLoading = loadingName === item.name && isPending;
 
             return (
@@ -522,7 +645,7 @@ export function GuildRewardsCustomizationModule({
                       type="button"
                       disabled={!isLeader || isLoading}
                       onClick={() => handleDirectEquip(item)}
-                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#bd0df2] py-2.5 px-4 text-xs font-black uppercase tracking-wider text-white hover:bg-[#a60cd5] transition-all shadow-[0_0_15px_rgba(189,13,242,0.3)] disabled:opacity-50 w-full"
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#bd0df2] py-2.5 px-4 text-xs font-black uppercase tracking-wider text-white hover:bg-[#a60cd5] transition-all shadow-[0_0_15px_rgba(189,13,242,0.3)] disabled:opacity-50 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
                     >
                       {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : isLeader ? "Equipar na Sede" : "Apenas Líder"}
                     </button>
@@ -536,10 +659,15 @@ export function GuildRewardsCustomizationModule({
 
       {/* TAB 4: TÍTULOS DE HONRA (TITLES) */}
       {activeTab === "TITLE" && (
-        <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div
+          id="wardrobe-panel-title"
+          role="tabpanel"
+          aria-labelledby="wardrobe-tab-title"
+          className="relative z-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5"
+        >
           {titlesList.map((item) => {
             const isUnlocked = isGuildRewardUnlocked(item.level, guildLevel);
-            const isEquipped = currentTitle === item.name;
+            const isEquipped = equippedTitleItem?.id === item.id;
             const isLoading = loadingName === item.name && isPending;
 
             return (
@@ -603,7 +731,7 @@ export function GuildRewardsCustomizationModule({
                       type="button"
                       disabled={!isLeader || isLoading}
                       onClick={() => handleDirectEquip(item)}
-                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-zinc-100 to-zinc-300 text-zinc-950 py-2.5 px-4 text-xs font-black uppercase tracking-wider hover:brightness-110 transition-all shadow-md disabled:opacity-50 w-full"
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-zinc-100 to-zinc-300 text-zinc-950 py-2.5 px-4 text-xs font-black uppercase tracking-wider hover:brightness-110 transition-all shadow-md disabled:opacity-50 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
                     >
                       {isLoading ? <Loader2 className="h-4 w-4 animate-spin text-zinc-950" /> : isLeader ? "Equipar na Sede" : "Apenas Líder"}
                     </button>
@@ -615,92 +743,96 @@ export function GuildRewardsCustomizationModule({
         </div>
       )}
 
-      {/* FULLSCREEN HD BANNER INSPECTION MODAL */}
-      {inspectBanner && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-xl animate-fade-in">
-          <div className="relative flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-white/20 bg-zinc-950 shadow-2xl shadow-[#bd0df2]/20">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-white/10 bg-zinc-900/80 px-6 py-4">
-              <div className="flex items-center gap-3">
-                <span className={cn("rounded-md border px-2.5 py-0.5 text-xs font-black uppercase tracking-wider", getRarityStyle(inspectBanner.rarity))}>
-                  {inspectBanner.rarity}
-                </span>
-                {inspectBanner.gameTag && (
-                  <span className="rounded-md border border-cyan-500/30 bg-cyan-950/40 px-2 py-0.5 text-xs font-bold text-cyan-300">
-                    🎮 {inspectBanner.gameTag}
+      {/* FULLSCREEN HD BANNER INSPECTION DIALOG */}
+      <Dialog
+        open={Boolean(inspectBanner)}
+        onOpenChange={(open) => {
+          if (!open) setInspectBanner(null);
+        }}
+      >
+        <DialogContent
+          aria-label={
+            inspectBanner
+              ? `Visualização em tela cheia do banner ${inspectBanner.name}`
+              : "Visualização de banner em tela cheia"
+          }
+          className="flex max-h-[90vh] w-[calc(100vw-2rem)] max-w-5xl flex-col gap-0 overflow-hidden rounded-3xl border border-white/20 bg-zinc-950 p-0 shadow-2xl shadow-[#bd0df2]/20"
+        >
+          {inspectBanner && (
+            <>
+              <DialogHeader className="flex flex-row items-center justify-between space-y-0 border-b border-white/10 bg-zinc-900/80 px-6 py-4 pr-14 text-left">
+                <div className="flex flex-wrap items-center gap-3 min-w-0">
+                  <span className={cn("rounded-md border px-2.5 py-0.5 text-xs font-black uppercase tracking-wider", getRarityStyle(inspectBanner.rarity))}>
+                    {inspectBanner.rarity}
                   </span>
+                  {inspectBanner.gameTag && (
+                    <span className="rounded-md border border-cyan-500/30 bg-cyan-950/40 px-2 py-0.5 text-xs font-bold text-cyan-300">
+                      🎮 {inspectBanner.gameTag}
+                    </span>
+                  )}
+                  <DialogTitle className="text-base sm:text-lg font-black uppercase text-white">
+                    {inspectBanner.name}
+                  </DialogTitle>
+                </div>
+              </DialogHeader>
+
+              <div className="relative aspect-[4/1] w-full overflow-hidden bg-black">
+                {inspectBanner.assetUrl && (
+                  <>
+                    <Image
+                      src={inspectBanner.assetUrl}
+                      alt={inspectBanner.name}
+                      fill
+                      priority
+                      unoptimized
+                      className="object-cover object-center"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/80 via-transparent to-transparent" />
+                    <BannerFxOverlay
+                      effectType={inspectBanner.effectType}
+                      bannerId={inspectBanner.id}
+                    />
+                  </>
                 )}
-                <h3 className="text-base sm:text-lg font-black uppercase text-white">
-                  {inspectBanner.name}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setInspectBanner(null)}
-                className="rounded-xl p-2 text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {/* Modal 4:1 Cinematic Preview with Live Particles */}
-            <div className="relative aspect-[4/1] w-full overflow-hidden bg-black">
-              {inspectBanner.assetUrl && (
-                <>
-                  <Image
-                    src={inspectBanner.assetUrl}
-                    alt={inspectBanner.name}
-                    fill
-                    priority
-                    unoptimized
-                    className="object-cover object-center"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/80 via-transparent to-transparent" />
-                  <BannerFxOverlay
-                    effectType={inspectBanner.effectType}
-                    bannerId={inspectBanner.id}
-                  />
-                </>
-              )}
-            </div>
-
-            {/* Modal Footer */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 border-t border-white/10 bg-zinc-900/90 p-6">
-              <div className="flex flex-col space-y-1">
-                <span className="text-xs font-mono font-bold text-zinc-400">
-                  Desbloqueado no Nível {inspectBanner.level} da Guilda
-                </span>
-                <p className="text-xs sm:text-sm text-zinc-200 italic">
-                  {inspectBanner.description}
-                </p>
               </div>
 
-              <div className="flex items-center gap-3 self-end sm:self-auto">
-                <button
-                  type="button"
-                  onClick={() => setInspectBanner(null)}
-                  className="rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-zinc-700 transition-all"
-                >
-                  Fechar
-                </button>
-                {isLeader && isGuildRewardUnlocked(inspectBanner.level, guildLevel) && (
+              <DialogFooter className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-t border-white/10 bg-zinc-900/90 p-6 sm:space-x-0">
+                <div className="flex flex-col space-y-1 text-left">
+                  <span className="text-xs font-mono font-bold text-zinc-400">
+                    Desbloqueado no Nível {inspectBanner.level} da Guilda
+                  </span>
+                  <DialogDescription className="text-xs sm:text-sm text-zinc-200 italic">
+                    {inspectBanner.description}
+                  </DialogDescription>
+                </div>
+
+                <div className="flex items-center gap-3 self-end sm:self-auto shrink-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      handleDirectEquip(inspectBanner);
-                      setInspectBanner(null);
-                    }}
-                    className="flex items-center gap-2 rounded-xl bg-[#bd0df2] px-5 py-2.5 text-xs font-black uppercase tracking-wider text-white shadow-[0_0_15px_rgba(189,13,242,0.4)] hover:bg-[#a60cd5] transition-all"
+                    onClick={() => setInspectBanner(null)}
+                    className="rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-zinc-700 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900"
                   >
-                    <Check className="h-4 w-4" />
-                    Equipar na Sede
+                    Fechar
                   </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+                  {isLeader && isGuildRewardUnlocked(inspectBanner.level, guildLevel) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleDirectEquip(inspectBanner);
+                        setInspectBanner(null);
+                      }}
+                      className="flex items-center gap-2 rounded-xl bg-[#bd0df2] px-5 py-2.5 text-xs font-black uppercase tracking-wider text-white shadow-[0_0_15px_rgba(189,13,242,0.4)] hover:bg-[#a60cd5] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900"
+                    >
+                      <Check className="h-4 w-4" />
+                      Equipar na Sede
+                    </button>
+                  )}
+                </div>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

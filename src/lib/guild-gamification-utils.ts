@@ -1,6 +1,11 @@
 import { QuestType } from "@prisma/client";
 import { calculateGuildLevelFromXP } from "./guild-xp-engine";
 import { resolveProgressQuestType } from "./quest-validation";
+import {
+  resolveGuildCosmetic,
+  type GuildRewardItem,
+  type GuildRewardType,
+} from "./constants/guild-rewards";
 
 export interface GuildGameXPParams {
   questType: QuestType;
@@ -160,6 +165,7 @@ export function computeGuildGamificationData(
       const existing = gameCompletionsMap.get(gameId);
       if (existing) {
         existing.userIds.add(member.user_id);
+        existing.coopBonusXP = Math.max(existing.coopBonusXP, calc.coopSynergyBonusXP);
       } else {
         gameCompletionsMap.set(gameId, {
           title: progress.game.title,
@@ -202,4 +208,39 @@ export function computeGuildGamificationData(
       coopGamesCount,
     },
   };
+}
+
+/**
+ * Calcula a contagem de membros ativos e o novo nível da guilda após alternar is_active de um membro.
+ */
+export function computeGuildLevelAfterActiveToggle(params: {
+  xpPoints: number;
+  members: Array<{ userId: string; isActive: boolean }>;
+  targetUserId: string;
+  nextIsActive: boolean;
+}): { activeMemberCount: number; nextLevel: number } {
+  const activeMemberCount = params.members.filter((m) =>
+    m.userId === params.targetUserId ? params.nextIsActive : m.isActive
+  ).length;
+  const nextLevel = calculateGuildLevelFromXP(
+    params.xpPoints,
+    Math.max(2, activeMemberCount)
+  );
+  return { activeMemberCount, nextLevel };
+}
+
+/**
+ * Resolve um cosmético de guilda equipado por correspondência exata (nome/id/assetUrl)
+ * garantindo que apenas itens desbloqueados para o nível atual sejam retornados.
+ */
+export function resolveUnlockedGuildCosmetic(
+  type: GuildRewardType,
+  equippedValue: string | null | undefined,
+  guildLevel: number,
+  options?: { fallbackToUnlocked?: boolean }
+): GuildRewardItem | null {
+  return resolveGuildCosmetic(type, equippedValue, {
+    guildLevel,
+    fallbackToUnlocked: options?.fallbackToUnlocked,
+  });
 }

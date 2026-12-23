@@ -140,9 +140,9 @@ export function GuildRadarWidget({ guilds }: GuildRadarWidgetProps) {
                             <div className="pt-2 border-t border-white/5 flex items-center justify-between gap-2">
                                 {/* Stack de Avatares */}
                                 <div className="flex items-center -space-x-2 overflow-hidden py-1">
-                                    {g.members.slice(0, 4).map((m) => (
+                                    {g.members.slice(0, 4).map((m, idx) => (
                                         <div
-                                            key={m.id}
+                                            key={`${g.guildId}-member-${idx}`}
                                             className="relative h-7 w-7 rounded-full border-2 border-zinc-900 overflow-hidden bg-zinc-800 shrink-0"
                                             title={`${m.name} (Nv. ${m.level})`}
                                         >

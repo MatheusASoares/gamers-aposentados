@@ -6,6 +6,52 @@ import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { GuildRole, Prisma } from "@prisma/client";
 import { getFounderGuildSlugs } from "@/lib/randomizer-players";
+import { guildInviteRateLimiter, getClientIp } from "@/lib/rate-limiter";
+import {
+    ACTIVE_GUILD_COOKIE_NAME,
+    clearActiveGuildCookieIfMatches,
+    executeGetGuildByInviteCode,
+    executeJoinGuildByInviteCode,
+    generateSecureInviteCode,
+    generateSlugSuffix,
+    setActiveGuildCookie,
+    validateGuildAvatarUrl,
+    type PublicGuildInviteDTO,
+} from "@/lib/guild-security";
+import {
+    attachLatestPoolsToRadarGuilds,
+    loadOtherGuildsRadar,
+    loadAllGuildsForSelector,
+    type GuildRadarDTO,
+    type GuildSelectorItemDTO,
+} from "@/lib/guild-radar-auth";
+import {
+    buildGuildSettingsUpdateData,
+    parseCreateGuildInput,
+    parseGuildActiveStatus,
+    parseGuildRole,
+    parseUpdateGuildSettingsInput,
+    resolveCreateGuildQuestFields,
+} from "@/lib/guild-validation";
+import {
+    evaluateLeaveGuildGovernance,
+    validateDeleteGuildGovernance,
+    validateKickMemberGovernance,
+    validatePromoteMemberGovernance,
+    validateToggleActiveGovernance,
+    validateTransferOwnershipGovernance,
+} from "@/lib/guild-governance";
+import {
+    buildGuildBaseSlug,
+    executeUpdateGuildSettingsWithRetry,
+    formatInviteCodeConflictError,
+    GUILD_MEMBER_NOT_FOUND_ERROR,
+    GUILD_NOT_FOUND_ERROR,
+    isPrismaErrorCode,
+} from "@/lib/guild-concurrency";
+import { computeGuildLevelAfterActiveToggle } from "@/lib/guild-gamification-utils";
+
+export type { GuildRadarDTO, PublicGuildInviteDTO };
 
 export interface GuildSummaryDTO {
     id: string;
@@ -33,6 +79,7 @@ export interface GuildSummaryDTO {
 }
 
 export interface ActiveGuildDetailsDTO extends GuildSummaryDTO {
+    isProtectedFounderGuild: boolean;
     members: Array<{
         id: string;
         userId: string;
@@ -40,6 +87,7 @@ export interface ActiveGuildDetailsDTO extends GuildSummaryDTO {
         username: string | null;
         image: string | null;
         role: GuildRole;
+        isOwner: boolean;
         isActive: boolean;
         level: number;
         xpPoints: number;
@@ -47,6 +95,32 @@ export interface ActiveGuildDetailsDTO extends GuildSummaryDTO {
         joinedAt: Date;
     }>;
 }
+
+const ACTIVE_GUILD_INCLUDE = {
+    members: {
+        include: {
+            user: {
+                select: {
+                    id: true,
+                    name: true,
+                    username: true,
+                    image: true,
+                    level: true,
+                    xp_points: true,
+                    equipped_title: true,
+                },
+            },
+        },
+        orderBy: [
+            { role: "asc" as const }, // LEADER first
+            { joined_at: "asc" as const },
+        ],
+    },
+} satisfies Prisma.GuildInclude;
+
+type ActiveGuildQueryPayload = Prisma.GuildGetPayload<{
+    include: typeof ACTIVE_GUILD_INCLUDE;
+}>;
 
 /**
  * Retorna todas as guildas das quais o usuário logado participa.
@@ -59,12 +133,29 @@ export async function getUserGuilds(): Promise<GuildSummaryDTO[]> {
     try {
         const memberships = await prisma.guildMember.findMany({
             where: { user_id: userId },
-            include: {
+            select: {
+                role: true,
+                is_active: true,
                 guild: {
-                    include: {
-                        members: {
-                            select: { id: true, is_active: true },
-                        },
+                    select: {
+                        id: true,
+                        name: true,
+                        slug: true,
+                        description: true,
+                        avatar_url: true,
+                        banner_url: true,
+                        invite_code: true,
+                        owner_id: true,
+                        level: true,
+                        xp_points: true,
+                        equipped_title: true,
+                        equipped_banner: true,
+                        equipped_emblem: true,
+                        equipped_mascot: true,
+                        quest_mode: true,
+                        main_quest_nominations: true,
+                        side_quest_nominations: true,
+                        max_active_quests: true,
                     },
                 },
             },
@@ -73,30 +164,52 @@ export async function getUserGuilds(): Promise<GuildSummaryDTO[]> {
             },
         });
 
-        return memberships.map((m) => ({
-            id: m.guild.id,
-            name: m.guild.name,
-            slug: m.guild.slug,
-            description: m.guild.description,
-            avatarUrl: m.guild.avatar_url,
-            bannerUrl: m.guild.banner_url,
-            inviteCode: m.guild.invite_code,
-            level: m.guild.level,
-            xpPoints: m.guild.xp_points,
-            equippedTitle: m.guild.equipped_title,
-            equippedBanner: m.guild.equipped_banner,
-            equippedEmblem: m.guild.equipped_emblem,
-            equippedMascot: m.guild.equipped_mascot || null,
-            questMode: m.guild.quest_mode ?? "MAIN_AND_SIDE",
-            mainQuestNominations: m.guild.main_quest_nominations ?? 2,
-            sideQuestNominations: m.guild.side_quest_nominations ?? 3,
-            maxActiveQuests: m.guild.max_active_quests ?? 2,
-            memberCount: m.guild.members.length,
-            activeMemberCount: m.guild.members.filter((mem) => mem.is_active).length,
-            myRole: m.role,
-            myIsActive: m.is_active,
-            isOwner: m.guild.owner_id === userId,
-        }));
+        if (memberships.length === 0) return [];
+
+        const guildIds = memberships.map((m) => m.guild.id);
+        const memberCountRows = await prisma.guildMember.groupBy({
+            by: ["guild_id", "is_active"],
+            where: { guild_id: { in: guildIds } },
+            _count: { _all: true },
+        });
+
+        const memberCountsByGuild = new Map<string, { total: number; active: number }>();
+        for (const row of memberCountRows) {
+            const current = memberCountsByGuild.get(row.guild_id) ?? { total: 0, active: 0 };
+            current.total += row._count._all;
+            if (row.is_active) {
+                current.active += row._count._all;
+            }
+            memberCountsByGuild.set(row.guild_id, current);
+        }
+
+        return memberships.map((m) => {
+            const counts = memberCountsByGuild.get(m.guild.id) ?? { total: 0, active: 0 };
+            return {
+                id: m.guild.id,
+                name: m.guild.name,
+                slug: m.guild.slug,
+                description: m.guild.description,
+                avatarUrl: m.guild.avatar_url,
+                bannerUrl: m.guild.banner_url,
+                inviteCode: m.guild.invite_code,
+                level: m.guild.level,
+                xpPoints: m.guild.xp_points,
+                equippedTitle: m.guild.equipped_title,
+                equippedBanner: m.guild.equipped_banner,
+                equippedEmblem: m.guild.equipped_emblem,
+                equippedMascot: m.guild.equipped_mascot || null,
+                questMode: m.guild.quest_mode ?? "MAIN_AND_SIDE",
+                mainQuestNominations: m.guild.main_quest_nominations ?? 2,
+                sideQuestNominations: m.guild.side_quest_nominations ?? 3,
+                maxActiveQuests: m.guild.max_active_quests ?? 2,
+                memberCount: counts.total,
+                activeMemberCount: counts.active,
+                myRole: m.role,
+                myIsActive: m.is_active,
+                isOwner: m.guild.owner_id === userId,
+            };
+        });
     } catch (error) {
         console.error("Erro ao buscar guildas do usuário:", error);
         return [];
@@ -113,33 +226,13 @@ export async function getActiveGuild(): Promise<ActiveGuildDetailsDTO | null> {
 
     try {
         const cookieStore = await cookies();
-        const activeGuildId = cookieStore.get("active_guild_id")?.value;
+        const activeGuildId = cookieStore.get(ACTIVE_GUILD_COOKIE_NAME)?.value;
 
         // Se houver cookie, tenta carregar a guilda do cookie
         if (activeGuildId) {
             const guild = await prisma.guild.findUnique({
                 where: { id: activeGuildId },
-                include: {
-                    members: {
-                        include: {
-                            user: {
-                                select: {
-                                    id: true,
-                                    name: true,
-                                    username: true,
-                                    image: true,
-                                    level: true,
-                                    xp_points: true,
-                                    equipped_title: true,
-                                },
-                            },
-                        },
-                        orderBy: [
-                            { role: "asc" }, // LEADER first
-                            { joined_at: "asc" },
-                        ],
-                    },
-                },
+                include: ACTIVE_GUILD_INCLUDE,
             });
 
             // Verifica se o usuário de fato é membro da guilda do cookie
@@ -155,27 +248,7 @@ export async function getActiveGuild(): Promise<ActiveGuildDetailsDTO | null> {
                 slug: { in: getFounderGuildSlugs() },
                 members: { some: { user_id: userId } },
             },
-            include: {
-                members: {
-                    include: {
-                        user: {
-                            select: {
-                                id: true,
-                                name: true,
-                                username: true,
-                                image: true,
-                                level: true,
-                                xp_points: true,
-                                equipped_title: true,
-                            },
-                        },
-                    },
-                    orderBy: [
-                        { role: "asc" },
-                        { joined_at: "asc" },
-                    ],
-                },
-            },
+            include: ACTIVE_GUILD_INCLUDE,
         });
 
         if (founderGuild) {
@@ -187,27 +260,7 @@ export async function getActiveGuild(): Promise<ActiveGuildDetailsDTO | null> {
             where: { user_id: userId },
             include: {
                 guild: {
-                    include: {
-                        members: {
-                            include: {
-                                user: {
-                                    select: {
-                                        id: true,
-                                        name: true,
-                                        username: true,
-                                        image: true,
-                                        level: true,
-                                        xp_points: true,
-                                        equipped_title: true,
-                                    },
-                                },
-                            },
-                            orderBy: [
-                                { role: "asc" },
-                                { joined_at: "asc" },
-                            ],
-                        },
-                    },
+                    include: ACTIVE_GUILD_INCLUDE,
                 },
             },
         });
@@ -249,11 +302,7 @@ export async function switchActiveGuild(guildId: string) {
         }
 
         const cookieStore = await cookies();
-        cookieStore.set("active_guild_id", guildId, {
-            path: "/",
-            maxAge: 60 * 60 * 24 * 30,
-            sameSite: "lax",
-        });
+        setActiveGuildCookie(cookieStore, guildId);
 
         revalidatePath("/", "layout");
         return { success: true };
@@ -280,9 +329,15 @@ export async function createGuild(data: {
         return { success: false, error: "Não autenticado." };
     }
 
-    const trimmedName = data.name.trim();
-    if (trimmedName.length < 3 || trimmedName.length > 35) {
-        return { success: false, error: "O nome da guilda deve ter entre 3 e 35 caracteres." };
+    const parsedInput = parseCreateGuildInput(data);
+    if (!parsedInput.ok) {
+        return { success: false, error: parsedInput.error };
+    }
+    const trimmedName = parsedInput.data.name;
+
+    const avatarValidation = validateGuildAvatarUrl(data.avatarUrl);
+    if (!avatarValidation.ok) {
+        return { success: false, error: avatarValidation.error };
     }
 
     try {
@@ -294,32 +349,26 @@ export async function createGuild(data: {
                 .replace(/[^a-z0-9]+/g, "-")
                 .replace(/^-+|-+$/g, "") || "guild";
 
-        const cleanCodePrefix =
-            baseSlug
-                .slice(0, 4)
-                .toUpperCase()
-                .replace(/[^A-Z0-9]/g, "G") || "G";
-
         const MAX_ATTEMPTS = 5;
         let newGuild: { id: string; slug: string } | null = null;
 
         for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            let slug = attempt === 0 ? baseSlug : `${baseSlug}-${Math.floor(1000 + Math.random() * 9000)}`;
+            let slug = attempt === 0 ? baseSlug : `${baseSlug}-${generateSlugSuffix()}`;
             if (attempt === 0) {
                 const existingSlug = await prisma.guild.findUnique({ where: { slug }, select: { id: true } });
                 if (existingSlug) {
-                    slug = `${baseSlug}-${Math.floor(1000 + Math.random() * 9000)}`;
+                    slug = `${baseSlug}-${generateSlugSuffix()}`;
                 }
             }
 
-            let inviteCode = `${cleanCodePrefix}${Math.floor(1000 + Math.random() * 9000)}`;
+            let inviteCode = generateSecureInviteCode(baseSlug);
             for (let codeAttempt = 0; codeAttempt < 5; codeAttempt++) {
                 const existingCode = await prisma.guild.findUnique({
                     where: { invite_code: inviteCode },
                     select: { id: true },
                 });
                 if (!existingCode) break;
-                inviteCode = `${cleanCodePrefix}${Math.floor(1000 + Math.random() * 9000)}`;
+                inviteCode = generateSecureInviteCode(baseSlug);
             }
 
             try {
@@ -328,17 +377,14 @@ export async function createGuild(data: {
                         data: {
                             name: trimmedName,
                             slug,
-                            description: data.description?.trim() || null,
-                            avatar_url: data.avatarUrl || null,
+                            description: parsedInput.data.description ?? null,
+                            avatar_url: avatarValidation.value,
                             invite_code: inviteCode,
                             owner_id: userId,
                             level: 1,
                             xp_points: 0,
                             equipped_title: "Guilda Recruta",
-                            quest_mode: data.questMode || "MAIN_AND_SIDE",
-                            main_quest_nominations: data.mainQuestNominations ? Math.min(Math.max(data.mainQuestNominations, 1), 10) : 2,
-                            side_quest_nominations: data.sideQuestNominations ? Math.min(Math.max(data.sideQuestNominations, 1), 10) : 3,
-                            max_active_quests: data.questMode === "ONLY_MAIN" ? 1 : 2,
+                            ...resolveCreateGuildQuestFields(parsedInput.data),
                             members: {
                                 create: [
                                     {
@@ -366,11 +412,7 @@ export async function createGuild(data: {
         }
 
         const cookieStore = await cookies();
-        cookieStore.set("active_guild_id", newGuild.id, {
-            path: "/",
-            maxAge: 60 * 60 * 24 * 30,
-            sameSite: "lax",
-        });
+        setActiveGuildCookie(cookieStore, newGuild.id);
 
         revalidatePath("/", "layout");
         return { success: true, guildId: newGuild.id, slug: newGuild.slug };
@@ -384,67 +426,39 @@ export async function createGuild(data: {
  * Adiciona o usuário logado a uma guilda usando o código de convite.
  */
 export async function joinGuildByInviteCode(inviteCode: string) {
-    const session = await auth();
-    const userId = session?.user?.id;
-    if (!userId) {
-        return { success: false, error: "Não autenticado." };
-    }
-
-    const cleanCode = inviteCode.trim().toUpperCase();
-    if (!cleanCode) {
-        return { success: false, error: "Código de convite inválido." };
-    }
-
-    try {
-        const guild = await prisma.guild.findUnique({
-            where: { invite_code: cleanCode },
-            include: {
-                members: {
-                    select: { user_id: true },
+    return executeJoinGuildByInviteCode(inviteCode, {
+        getSession: auth,
+        getClientIp: () => getClientIp(),
+        rateLimiter: guildInviteRateLimiter,
+        findGuildByInviteCode: (cleanCode) =>
+            prisma.guild.findUnique({
+                where: { invite_code: cleanCode },
+                select: {
+                    id: true,
+                    name: true,
+                    members: {
+                        select: { user_id: true },
+                    },
                 },
-            },
-        });
-
-        if (!guild) {
-            return { success: false, error: "Guilda não encontrada com este código de convite." };
-        }
-
-        // Verifica se já é membro
-        const alreadyMember = guild.members.some((m) => m.user_id === userId);
-        if (alreadyMember) {
-            const cookieStore = await cookies();
-            cookieStore.set("active_guild_id", guild.id, {
-                path: "/",
-                maxAge: 60 * 60 * 24 * 30,
-                sameSite: "lax",
+            }),
+        createMembership: async (guildId, userId) => {
+            await prisma.guildMember.create({
+                data: {
+                    guild_id: guildId,
+                    user_id: userId,
+                    role: "MEMBER",
+                    is_active: true,
+                },
             });
+        },
+        setCookie: async (guildId) => {
+            const cookieStore = await cookies();
+            setActiveGuildCookie(cookieStore, guildId);
+        },
+        revalidatePaths: () => {
             revalidatePath("/", "layout");
-            return { success: true, alreadyMember: true, guildId: guild.id, guildName: guild.name };
-        }
-
-        // Adiciona como MEMBRO ativo
-        await prisma.guildMember.create({
-            data: {
-                guild_id: guild.id,
-                user_id: userId,
-                role: "MEMBER",
-                is_active: true,
-            },
-        });
-
-        const cookieStore = await cookies();
-        cookieStore.set("active_guild_id", guild.id, {
-            path: "/",
-            maxAge: 60 * 60 * 24 * 30,
-            sameSite: "lax",
-        });
-
-        revalidatePath("/", "layout");
-        return { success: true, guildId: guild.id, guildName: guild.name };
-    } catch (error) {
-        console.error("Erro ao entrar na guilda via convite:", error);
-        return { success: false, error: "Erro ao entrar na guilda. Tente novamente." };
-    }
+        },
+    });
 }
 
 /**
@@ -455,38 +469,91 @@ export async function toggleMemberActiveStatus(guildId: string, targetUserId: st
     const currentUserId = session?.user?.id;
     if (!currentUserId) return { success: false, error: "Não autenticado." };
 
+    const parsedActive = parseGuildActiveStatus(isActive);
+    if (!parsedActive.ok) {
+        return { success: false, error: parsedActive.error };
+    }
+
     try {
-        // Valida se o chamador é LÍDER da guilda
-        const myMembership = await prisma.guildMember.findUnique({
-            where: {
-                guild_id_user_id: {
-                    guild_id: guildId,
-                    user_id: currentUserId,
+        const txResult = await prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT id FROM guilds WHERE id = ${guildId} FOR UPDATE`;
+
+            const guild = await tx.guild.findUnique({
+                where: { id: guildId },
+                select: {
+                    id: true,
+                    xp_points: true,
+                    level: true,
+                    members: {
+                        select: { user_id: true, role: true, is_active: true },
+                    },
                 },
-            },
+            });
+
+            if (!guild) {
+                return { success: false as const, error: GUILD_NOT_FOUND_ERROR };
+            }
+
+            const myMembership = guild.members.find((m) => m.user_id === currentUserId);
+            const governance = validateToggleActiveGovernance({
+                actorRole: myMembership?.role,
+                targetUserId,
+                nextIsActive: parsedActive.data,
+                members: guild.members.map((m) => ({
+                    userId: m.user_id,
+                    role: m.role,
+                    isActive: m.is_active,
+                })),
+            });
+
+            if (!governance.ok) {
+                return { success: false as const, error: governance.error };
+            }
+
+            await tx.guildMember.update({
+                where: {
+                    guild_id_user_id: {
+                        guild_id: guildId,
+                        user_id: targetUserId,
+                    },
+                },
+                data: {
+                    is_active: parsedActive.data,
+                },
+            });
+
+            const { nextLevel } = computeGuildLevelAfterActiveToggle({
+                xpPoints: guild.xp_points,
+                members: guild.members.map((m) => ({
+                    userId: m.user_id,
+                    isActive: m.is_active,
+                })),
+                targetUserId,
+                nextIsActive: parsedActive.data,
+            });
+
+            if (nextLevel !== guild.level) {
+                await tx.guild.update({
+                    where: { id: guildId },
+                    data: { level: nextLevel },
+                });
+            }
+
+            return { success: true as const };
         });
 
-        if (!myMembership || myMembership.role !== "LEADER") {
-            return { success: false, error: "Apenas líderes podem alterar o status de membros." };
+        if (!txResult.success) {
+            return txResult;
         }
-
-        await prisma.guildMember.update({
-            where: {
-                guild_id_user_id: {
-                    guild_id: guildId,
-                    user_id: targetUserId,
-                },
-            },
-            data: {
-                is_active: isActive,
-            },
-        });
 
         revalidatePath("/guild");
         revalidatePath("/");
         revalidatePath("/randomizer");
         return { success: true };
     } catch (error) {
+        if (isPrismaErrorCode(error, "P2025")) {
+            return { success: false, error: GUILD_MEMBER_NOT_FOUND_ERROR };
+        }
         console.error("Erro ao alterar status do membro:", error);
         return { success: false, error: "Erro ao atualizar status do membro." };
     }
@@ -510,21 +577,13 @@ export async function updateGuildSettings(
     const currentUserId = session?.user?.id;
     if (!currentUserId) return { success: false, error: "Não autenticado." };
 
+    const parsedInput = parseUpdateGuildSettingsInput(data);
+    if (!parsedInput.ok) {
+        return { success: false, error: parsedInput.error };
+    }
+
     try {
-        const myMembership = await prisma.guildMember.findUnique({
-            where: {
-                guild_id_user_id: {
-                    guild_id: guildId,
-                    user_id: currentUserId,
-                },
-            },
-        });
-
-        if (!myMembership || myMembership.role !== "LEADER") {
-            return { success: false, error: "Apenas líderes podem editar a guilda." };
-        }
-
-        const updateData: {
+        const baseUpdateData: {
             name?: string;
             description?: string | null;
             slug?: string;
@@ -533,69 +592,98 @@ export async function updateGuildSettings(
             main_quest_nominations?: number;
             side_quest_nominations?: number;
             max_active_quests?: number;
-        } = {};
-        if (data.name) {
-            const trimmed = data.name.trim();
-            if (trimmed.length < 3 || trimmed.length > 35) {
-                return { success: false, error: "Nome deve ter entre 3 e 35 caracteres." };
-            }
-            updateData.name = trimmed;
+        } = buildGuildSettingsUpdateData(parsedInput.data);
 
-            // Gerar slug limpo
-            const baseSlug = trimmed
-                .toLowerCase()
-                .normalize("NFD")
-                .replace(/[\u0300-\u036f]/g, "")
-                .replace(/[^a-z0-9]+/g, "-")
-                .replace(/^-+|-+$/g, "");
-            
-            let slug = baseSlug || "guild";
-            const existingSlug = await prisma.guild.findFirst({
-                where: { slug, id: { not: guildId } }
-            });
-            if (existingSlug) {
-                slug = `${baseSlug}-${Math.floor(1000 + Math.random() * 9000)}`;
-            }
-            updateData.slug = slug;
-        }
+        const baseSlug =
+            parsedInput.data.name !== undefined
+                ? buildGuildBaseSlug(parsedInput.data.name)
+                : null;
+        const cleanCode = parsedInput.data.inviteCode;
 
-        if (data.inviteCode) {
-            const cleanCode = data.inviteCode
-                .toUpperCase()
-                .trim()
-                .replace(/[^A-Z0-9-]/g, "");
-            if (cleanCode.length >= 3 && cleanCode.length <= 25) {
-                const existingCode = await prisma.guild.findFirst({
-                    where: { invite_code: cleanCode, id: { not: guildId } }
+        const result = await executeUpdateGuildSettingsWithRetry({
+            baseSlug,
+            inviteCode: cleanCode,
+            generateSuffix: generateSlugSuffix,
+            isInviteCodeTaken: async (code) => {
+                const existing = await prisma.guild.findFirst({
+                    where: { invite_code: code, id: { not: guildId } },
+                    select: { id: true },
                 });
-                if (existingCode) {
-                    return { success: false, error: `O código de convite ${cleanCode} já está em uso por outra guilda.` };
-                }
-                updateData.invite_code = cleanCode;
-            }
-        }
+                return Boolean(existing);
+            },
+            runAttempt: async (attempt, candidateSlug) =>
+                prisma.$transaction(async (tx) => {
+                    await tx.$executeRaw`SELECT id FROM guilds WHERE id = ${guildId} FOR UPDATE`;
 
-        if (data.description !== undefined) {
-            updateData.description = data.description.trim() || null;
-        }
+                    const guild = await tx.guild.findUnique({
+                        where: { id: guildId },
+                        select: { id: true },
+                    });
+                    if (!guild) {
+                        return { status: "error" as const, error: GUILD_NOT_FOUND_ERROR };
+                    }
 
-        if (data.questMode) {
-            updateData.quest_mode = data.questMode;
-            updateData.max_active_quests = data.questMode === "ONLY_MAIN" ? 1 : 2;
-        }
+                    const myMembership = await tx.guildMember.findUnique({
+                        where: {
+                            guild_id_user_id: {
+                                guild_id: guildId,
+                                user_id: currentUserId,
+                            },
+                        },
+                        select: { role: true },
+                    });
 
-        if (typeof data.mainQuestNominations === "number") {
-            updateData.main_quest_nominations = Math.min(Math.max(Math.round(data.mainQuestNominations), 1), 10);
-        }
+                    if (!myMembership || myMembership.role !== "LEADER") {
+                        return {
+                            status: "error" as const,
+                            error: "Apenas líderes podem editar a guilda.",
+                        };
+                    }
 
-        if (typeof data.sideQuestNominations === "number") {
-            updateData.side_quest_nominations = Math.min(Math.max(Math.round(data.sideQuestNominations), 1), 10);
-        }
+                    const updateData = { ...baseUpdateData };
 
-        await prisma.guild.update({
-            where: { id: guildId },
-            data: updateData,
+                    if (candidateSlug !== undefined && baseSlug !== null) {
+                        if (attempt === 0) {
+                            const existingSlug = await tx.guild.findFirst({
+                                where: { slug: candidateSlug, id: { not: guildId } },
+                                select: { id: true },
+                            });
+                            updateData.slug = existingSlug
+                                ? `${baseSlug}-${generateSlugSuffix()}`
+                                : candidateSlug;
+                        } else {
+                            updateData.slug = candidateSlug;
+                        }
+                    }
+
+                    if (cleanCode !== undefined) {
+                        const existingCode = await tx.guild.findFirst({
+                            where: { invite_code: cleanCode, id: { not: guildId } },
+                            select: { id: true },
+                        });
+                        if (existingCode) {
+                            return {
+                                status: "error" as const,
+                                error: formatInviteCodeConflictError(cleanCode),
+                            };
+                        }
+                        updateData.invite_code = cleanCode;
+                    }
+
+                    if (Object.keys(updateData).length > 0) {
+                        await tx.guild.update({
+                            where: { id: guildId },
+                            data: updateData,
+                        });
+                    }
+
+                    return { status: "ok" as const };
+                }),
         });
+
+        if (!result.success) {
+            return result;
+        }
 
         revalidatePath("/guild");
         revalidatePath("/", "layout");
@@ -615,46 +703,77 @@ export async function promoteMember(guildId: string, targetUserId: string, newRo
     const currentUserId = session?.user?.id;
     if (!currentUserId) return { success: false, error: "Não autenticado." };
 
+    const parsedRole = parseGuildRole(newRole);
+    if (!parsedRole.ok) {
+        return { success: false, error: parsedRole.error };
+    }
+
     try {
-        const myMembership = await prisma.guildMember.findUnique({
-            where: {
-                guild_id_user_id: {
-                    guild_id: guildId,
-                    user_id: currentUserId,
+        const txResult = await prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT id FROM guilds WHERE id = ${guildId} FOR UPDATE`;
+
+            const guild = await tx.guild.findUnique({
+                where: { id: guildId },
+                select: {
+                    owner_id: true,
+                    members: {
+                        select: { user_id: true, role: true, is_active: true },
+                    },
                 },
-            },
-        });
+            });
 
-        if (!myMembership || myMembership.role !== "LEADER") {
-            return { success: false, error: "Apenas líderes podem alterar cargos." };
-        }
+            if (!guild) {
+                return { success: false as const, error: GUILD_NOT_FOUND_ERROR };
+            }
 
-        const guild = await prisma.guild.findUnique({
-            where: { id: guildId },
-            select: { owner_id: true },
-        });
+            if (guild.owner_id === targetUserId) {
+                return {
+                    success: false as const,
+                    error: "Não é possível alterar o cargo do fundador da guilda.",
+                };
+            }
 
-        if (!guild) {
-            return { success: false, error: "Guilda não encontrada." };
-        }
+            const myMembership = guild.members.find((m) => m.user_id === currentUserId);
+            const governance = validatePromoteMemberGovernance({
+                ownerId: guild.owner_id,
+                actorUserId: currentUserId,
+                actorRole: myMembership?.role,
+                targetUserId,
+                newRole: parsedRole.data,
+                members: guild.members.map((m) => ({
+                    userId: m.user_id,
+                    role: m.role,
+                    isActive: m.is_active,
+                })),
+            });
 
-        if (guild.owner_id === targetUserId) {
-            return { success: false, error: "Não é possível alterar o cargo do fundador da guilda." };
-        }
+            if (!governance.ok) {
+                return { success: false as const, error: governance.error };
+            }
 
-        await prisma.guildMember.update({
-            where: {
-                guild_id_user_id: {
-                    guild_id: guildId,
-                    user_id: targetUserId,
+            await tx.guildMember.update({
+                where: {
+                    guild_id_user_id: {
+                        guild_id: guildId,
+                        user_id: targetUserId,
+                    },
                 },
-            },
-            data: { role: newRole },
+                data: { role: parsedRole.data },
+            });
+
+            return { success: true as const };
         });
+
+        if (!txResult.success) {
+            return txResult;
+        }
 
         revalidatePath("/guild");
         return { success: true };
     } catch (error) {
+        if (isPrismaErrorCode(error, "P2025")) {
+            return { success: false, error: GUILD_MEMBER_NOT_FOUND_ERROR };
+        }
         console.error("Erro ao alterar cargo do membro:", error);
         return { success: false, error: "Erro ao alterar cargo." };
     }
@@ -669,36 +788,64 @@ export async function kickMember(guildId: string, targetUserId: string) {
     if (!currentUserId) return { success: false, error: "Não autenticado." };
 
     try {
-        const myMembership = await prisma.guildMember.findUnique({
-            where: {
-                guild_id_user_id: {
-                    guild_id: guildId,
-                    user_id: currentUserId,
+        const txResult = await prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT id FROM guilds WHERE id = ${guildId} FOR UPDATE`;
+
+            const guild = await tx.guild.findUnique({
+                where: { id: guildId },
+                select: {
+                    owner_id: true,
+                    members: {
+                        select: { user_id: true, role: true, is_active: true },
+                    },
                 },
-            },
+            });
+
+            if (!guild) {
+                return { success: false as const, error: GUILD_NOT_FOUND_ERROR };
+            }
+
+            const myMembership = guild.members.find((m) => m.user_id === currentUserId);
+            const governance = validateKickMemberGovernance({
+                ownerId: guild.owner_id,
+                actorUserId: currentUserId,
+                actorRole: myMembership?.role,
+                targetUserId,
+                members: guild.members.map((m) => ({
+                    userId: m.user_id,
+                    role: m.role,
+                    isActive: m.is_active,
+                })),
+            });
+
+            if (!governance.ok) {
+                return { success: false as const, error: governance.error };
+            }
+
+            await tx.guildMember.delete({
+                where: {
+                    guild_id_user_id: {
+                        guild_id: guildId,
+                        user_id: targetUserId,
+                    },
+                },
+            });
+
+            return { success: true as const };
         });
 
-        if (!myMembership || myMembership.role !== "LEADER") {
-            return { success: false, error: "Apenas líderes podem expulsar membros." };
+        if (!txResult.success) {
+            return txResult;
         }
-
-        const guild = await prisma.guild.findUnique({ where: { id: guildId } });
-        if (guild?.owner_id === targetUserId) {
-            return { success: false, error: "Não é possível expulsar o fundador da guilda." };
-        }
-
-        await prisma.guildMember.delete({
-            where: {
-                guild_id_user_id: {
-                    guild_id: guildId,
-                    user_id: targetUserId,
-                },
-            },
-        });
 
         revalidatePath("/guild");
+        revalidatePath("/");
+        revalidatePath("/randomizer");
         return { success: true };
     } catch (error) {
+        if (isPrismaErrorCode(error, "P2025")) {
+            return { success: false, error: GUILD_MEMBER_NOT_FOUND_ERROR };
+        }
         console.error("Erro ao expulsar membro:", error);
         return { success: false, error: "Erro ao expulsar membro." };
     }
@@ -725,22 +872,31 @@ export async function leaveGuild(guildId: string) {
                 return { success: false as const, error: "Guilda não encontrada." };
             }
 
-            const isMember = guild.members.some((m) => m.user_id === currentUserId);
-            if (!isMember) {
-                return { success: false as const, error: "Você não é membro desta guilda." };
-            }
-
             if (guild.owner_id === currentUserId) {
                 if (guild.members.length > 1) {
                     return {
                         success: false as const,
-                        error: "Como fundador, promova outro membro a dono antes de sair.",
+                        error: "Como fundador, transfira a posse para outro membro no Quartel de Membros antes de sair.",
                     };
                 }
                 return {
                     success: false as const,
-                    error: "Você é o único membro desta guilda. Exclua a guilda nas configurações ou convide outro membro para transferir a liderança.",
+                    error: "Você é o único membro desta guilda. Exclua a guilda nas configurações ou convide outro membro para transferir a posse.",
                 };
+            }
+
+            const governance = evaluateLeaveGuildGovernance({
+                ownerId: guild.owner_id,
+                actorUserId: currentUserId,
+                members: guild.members.map((m) => ({
+                    userId: m.user_id,
+                    role: m.role,
+                    isActive: m.is_active,
+                })),
+            });
+
+            if (!governance.ok) {
+                return { success: false as const, error: governance.error };
             }
 
             await tx.guildMember.delete({
@@ -752,6 +908,18 @@ export async function leaveGuild(guildId: string) {
                 },
             });
 
+            if (governance.reactivateUserId) {
+                await tx.guildMember.update({
+                    where: {
+                        guild_id_user_id: {
+                            guild_id: guildId,
+                            user_id: governance.reactivateUserId,
+                        },
+                    },
+                    data: { is_active: true },
+                });
+            }
+
             return { success: true as const };
         });
 
@@ -759,9 +927,9 @@ export async function leaveGuild(guildId: string) {
             return txResult;
         }
 
-        // Limpa cookie e redireciona
+        // Limpa cookie apenas se corresponder à guilda saída
         const cookieStore = await cookies();
-        cookieStore.delete("active_guild_id");
+        clearActiveGuildCookieIfMatches(cookieStore, guildId);
 
         revalidatePath("/", "layout");
         return { success: true };
@@ -774,43 +942,27 @@ export async function leaveGuild(guildId: string) {
 /**
  * Busca informações públicas de uma guilda pelo código de convite para a tela /invite/[code].
  */
-export async function getGuildByInviteCode(inviteCode: string) {
-    const cleanCode = inviteCode.trim().toUpperCase();
-    try {
-        const guild = await prisma.guild.findUnique({
-            where: { invite_code: cleanCode },
-            include: {
-                owner: {
-                    select: { name: true, username: true, image: true },
+export async function getGuildByInviteCode(inviteCode: string): Promise<PublicGuildInviteDTO | null> {
+    return executeGetGuildByInviteCode(inviteCode, {
+        getClientIp: () => getClientIp(),
+        rateLimiter: guildInviteRateLimiter,
+        findGuildByInviteCode: (cleanCode) =>
+            prisma.guild.findUnique({
+                where: { invite_code: cleanCode },
+                select: {
+                    name: true,
+                    description: true,
+                    invite_code: true,
+                    level: true,
+                    equipped_title: true,
+                    equipped_banner: true,
+                    equipped_emblem: true,
+                    _count: {
+                        select: { members: true, pools: true },
+                    },
                 },
-                _count: {
-                    select: { members: true, pools: true },
-                },
-            },
-        });
-
-        if (!guild) return null;
-
-        return {
-            id: guild.id,
-            name: guild.name,
-            slug: guild.slug,
-            description: guild.description,
-            inviteCode: guild.invite_code,
-            level: guild.level,
-            xpPoints: guild.xp_points,
-            equippedTitle: guild.equipped_title,
-            equippedBanner: guild.equipped_banner,
-            equippedEmblem: guild.equipped_emblem,
-            ownerName: guild.owner.name || guild.owner.username || "Líder",
-            ownerImage: guild.owner.image,
-            memberCount: guild._count.members,
-            poolsCount: guild._count.pools,
-        };
-    } catch (error) {
-        console.error("Erro ao buscar guilda por convite:", error);
-        return null;
-    }
+            }),
+    });
 }
 
 /**
@@ -834,11 +986,14 @@ export async function getGuildStats(guildId: string) {
 
         const guild = await prisma.guild.findUnique({
             where: { id: guildId },
-            include: {
+            select: {
                 members: { select: { user_id: true } },
-                pools: {
-                    where: { status: "CLOSED", winner_game_id: { not: null } },
-                    include: { winner_game: true },
+                _count: {
+                    select: {
+                        pools: {
+                            where: { status: "CLOSED", winner_game_id: { not: null } },
+                        },
+                    },
                 },
             },
         });
@@ -848,13 +1003,20 @@ export async function getGuildStats(guildId: string) {
         const memberUserIds = guild.members.map((m) => m.user_id);
 
         // Contar progressos concluídos (status === 'COMPLETED' ou progress_percentage === 100) pelos membros da guilda
-        const completedProgresses = await prisma.gameProgress.findMany({
-            where: {
-                user_id: { in: memberUserIds },
-                OR: [{ status: "COMPLETED" }, { progress_percentage: 100 }],
-            },
-            include: { game: true },
-        });
+        const completedProgresses =
+            memberUserIds.length > 0
+                ? await prisma.gameProgress.findMany({
+                      where: {
+                          user_id: { in: memberUserIds },
+                          OR: [{ status: "COMPLETED" }, { progress_percentage: 100 }],
+                      },
+                      select: {
+                          game_id: true,
+                          user_id: true,
+                          is_platinum: true,
+                      },
+                  })
+                : [];
 
         const totalPlatinums = completedProgresses.filter((p) => p.is_platinum).length;
 
@@ -877,8 +1039,10 @@ export async function getGuildStats(guildId: string) {
 
         return {
             totalCompletedGames: coopCompletedGames,
-            totalPools: guild.pools.length,
-            totalHoursPlayed: totalPlatinums, // Exibe o total de platinas conquistadas pelo grupo
+            totalPools: guild._count.pools,
+            totalPlatinums,
+            /** @deprecated Use totalPlatinums. Mantido por compatibilidade com M5. */
+            totalHoursPlayed: totalPlatinums,
             totalMembers: guild.members.length,
         };
     } catch (error) {
@@ -886,31 +1050,13 @@ export async function getGuildStats(guildId: string) {
         return {
             totalCompletedGames: 0,
             totalPools: 0,
+            totalPlatinums: 0,
+            /** @deprecated Use totalPlatinums. Mantido por compatibilidade com M5. */
             totalHoursPlayed: 0,
             totalMembers: 0,
         };
     }
 }
-
-type ActiveGuildQueryPayload = Prisma.GuildGetPayload<{
-    include: {
-        members: {
-            include: {
-                user: {
-                    select: {
-                        id: true;
-                        name: true;
-                        username: true;
-                        image: true;
-                        level: true;
-                        xp_points: true;
-                        equipped_title: true;
-                    };
-                };
-            };
-        };
-    };
-}>;
 
 function mapToActiveGuildDetails(guild: ActiveGuildQueryPayload, currentUserId: string): ActiveGuildDetailsDTO {
     const myMembership = guild.members.find((m) => m.user_id === currentUserId);
@@ -937,6 +1083,7 @@ function mapToActiveGuildDetails(guild: ActiveGuildQueryPayload, currentUserId: 
         myRole: myMembership?.role || "MEMBER",
         myIsActive: myMembership?.is_active ?? true,
         isOwner: guild.owner_id === currentUserId,
+        isProtectedFounderGuild: getFounderGuildSlugs().includes(guild.slug.toLowerCase()),
         members: guild.members.map((m) => ({
             id: m.id,
             userId: m.user_id,
@@ -944,6 +1091,7 @@ function mapToActiveGuildDetails(guild: ActiveGuildQueryPayload, currentUserId: 
             username: m.user.username,
             image: m.user.image,
             role: m.role,
+            isOwner: m.user_id === guild.owner_id,
             isActive: m.is_active,
             level: m.user.level || 1,
             xpPoints: m.user.xp_points || 0,
@@ -955,115 +1103,86 @@ function mapToActiveGuildDetails(guild: ActiveGuildQueryPayload, currentUserId: 
 
 
 
-export interface GuildRadarDTO {
-    guildId: string;
-    guildName: string;
-    guildSlug: string;
-    guildLevel: number;
-    equippedEmblem: string | null;
-    questMode: string;
-    members: Array<{
-        id: string;
-        name: string;
-        image: string | null;
-        level: number;
-    }>;
-    activeGames: Array<{
-        poolId: string;
-        questType: "MAIN" | "SIDE";
-        gameId: string;
-        title: string;
-        coverUrl: string | null;
-    }>;
-}
-
 /**
  * Retorna as outras guildas e seus jogos ativos para exibição no Radar da Comunidade.
+ * Exige sessão autenticada e omite IDs internos de GuildMember/User no DTO.
  */
 export async function getOtherGuildsRadar(currentGuildId?: string): Promise<GuildRadarDTO[]> {
     try {
-        const guilds = await prisma.guild.findMany({
-            where: currentGuildId ? { id: { not: currentGuildId } } : undefined,
-            include: {
-                members: {
-                    where: { is_active: true },
-                    include: {
-                        user: {
-                            select: {
-                                id: true,
-                                name: true,
-                                username: true,
-                                image: true,
-                                level: true,
+        const session = await auth();
+        if (!session?.user?.id) {
+            return [];
+        }
+
+        return await loadOtherGuildsRadar(
+            {
+                getSession: async () => session,
+                findGuilds: async (where) => {
+                    const guilds = await prisma.guild.findMany({
+                        where,
+                        select: {
+                            id: true,
+                            name: true,
+                            slug: true,
+                            level: true,
+                            equipped_emblem: true,
+                            quest_mode: true,
+                            members: {
+                                where: { is_active: true },
+                                select: {
+                                    user: {
+                                        select: {
+                                            name: true,
+                                            username: true,
+                                            image: true,
+                                            level: true,
+                                        },
+                                    },
+                                },
+                                orderBy: [
+                                    { role: "asc" },
+                                    { joined_at: "asc" },
+                                ],
                             },
                         },
-                    },
-                    orderBy: [
-                        { role: "asc" },
-                        { joined_at: "asc" },
-                    ],
-                },
-                pools: {
-                    where: { winner_game_id: { not: null } },
-                    orderBy: { created_at: "desc" },
-                    include: {
-                        winner_game: {
-                            select: {
-                                id: true,
-                                title: true,
-                                cover_url: true,
+                        orderBy: {
+                            level: "desc",
+                        },
+                    });
+
+                    if (guilds.length === 0) return [];
+
+                    const guildIds = guilds.map((g) => g.id);
+                    const latestPools = await prisma.pool.findMany({
+                        where: {
+                            guild_id: { in: guildIds },
+                            winner_game_id: { not: null },
+                        },
+                        distinct: ["guild_id", "type"],
+                        orderBy: [
+                            { guild_id: "asc" },
+                            { type: "asc" },
+                            { created_at: "desc" },
+                        ],
+                        select: {
+                            id: true,
+                            guild_id: true,
+                            type: true,
+                            winner_game: {
+                                select: {
+                                    id: true,
+                                    title: true,
+                                    cover_url: true,
+                                },
                             },
                         },
-                    },
+                    });
+
+                    return attachLatestPoolsToRadarGuilds(guilds, latestPools);
                 },
             },
-            orderBy: {
-                level: "desc",
-            },
-        });
-
-        return guilds.map((g) => {
-            const latestMain = g.pools.find((p) => p.type === "MAIN_QUEST" && p.winner_game);
-            const latestSide = g.quest_mode !== "ONLY_MAIN"
-                ? g.pools.find((p) => p.type === "SIDE_QUEST" && p.winner_game)
-                : undefined;
-
-            const activeGames: GuildRadarDTO["activeGames"] = [];
-            if (latestMain?.winner_game) {
-                activeGames.push({
-                    poolId: latestMain.id,
-                    questType: "MAIN",
-                    gameId: latestMain.winner_game.id,
-                    title: latestMain.winner_game.title,
-                    coverUrl: latestMain.winner_game.cover_url,
-                });
-            }
-            if (latestSide?.winner_game) {
-                activeGames.push({
-                    poolId: latestSide.id,
-                    questType: "SIDE",
-                    gameId: latestSide.winner_game.id,
-                    title: latestSide.winner_game.title,
-                    coverUrl: latestSide.winner_game.cover_url,
-                });
-            }
-
-            return {
-                guildId: g.id,
-                guildName: g.name,
-                guildSlug: g.slug,
-                guildLevel: g.level,
-                equippedEmblem: g.equipped_emblem,
-                questMode: g.quest_mode,
-                members: g.members.map((m) => ({
-                    id: m.id,
-                    name: m.user.name || m.user.username || "Gamer",
-                    image: m.user.image,
-                    level: m.user.level || 1,
-                })),
-                activeGames,
-            };
-        });
+            currentGuildId
+        );
     } catch (error) {
         console.error("Erro ao buscar radar de outras guildas:", error);
         return [];
@@ -1072,15 +1191,174 @@ export async function getOtherGuildsRadar(currentGuildId?: string): Promise<Guil
 
 /**
  * Retorna uma lista leve de todas as guildas para o seletor no histórico de quests.
+ * Exige sessão autenticada.
  */
-export async function getAllGuildsForSelector(): Promise<Array<{ id: string; name: string; slug: string; level: number }>> {
+export async function getAllGuildsForSelector(): Promise<GuildSelectorItemDTO[]> {
     try {
-        const guilds = await prisma.guild.findMany({
-            select: { id: true, name: true, slug: true, level: true },
-            orderBy: { name: "asc" },
+        const session = await auth();
+        if (!session?.user?.id) {
+            return [];
+        }
+
+        return await loadAllGuildsForSelector({
+            getSession: async () => session,
+            findGuilds: () =>
+                prisma.guild.findMany({
+                    select: { id: true, name: true, slug: true, level: true },
+                    orderBy: { name: "asc" },
+                }),
         });
-        return guilds;
     } catch {
         return [];
+    }
+}
+
+/**
+ * Transfere a posse da guilda para outro membro atual (Exclusivo do Fundador).
+ * O novo dono é promovido a LEADER e o ex-fundador permanece como co-líder (LEADER).
+ */
+export async function transferGuildOwnership(guildId: string, newOwnerUserId: string) {
+    const session = await auth();
+    const currentUserId = session?.user?.id;
+    if (!currentUserId) return { success: false, error: "Não autenticado." };
+
+    if (!guildId?.trim() || !newOwnerUserId?.trim()) {
+        return { success: false, error: "Parâmetros inválidos para transferência de posse." };
+    }
+
+    try {
+        const txResult = await prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT id FROM guilds WHERE id = ${guildId} FOR UPDATE`;
+
+            const guild = await tx.guild.findUnique({
+                where: { id: guildId },
+                select: {
+                    id: true,
+                    owner_id: true,
+                    members: {
+                        select: { user_id: true, role: true, is_active: true },
+                    },
+                },
+            });
+
+            if (!guild) {
+                return { success: false as const, error: "Guilda não encontrada." };
+            }
+
+            const governance = validateTransferOwnershipGovernance({
+                ownerId: guild.owner_id,
+                actorUserId: currentUserId,
+                newOwnerUserId,
+                members: guild.members.map((m) => ({
+                    userId: m.user_id,
+                    role: m.role,
+                    isActive: m.is_active,
+                })),
+            });
+
+            if (!governance.ok) {
+                return { success: false as const, error: governance.error };
+            }
+
+            await tx.guild.update({
+                where: { id: guildId },
+                data: { owner_id: newOwnerUserId },
+            });
+
+            await tx.guildMember.update({
+                where: {
+                    guild_id_user_id: {
+                        guild_id: guildId,
+                        user_id: newOwnerUserId,
+                    },
+                },
+                data: { role: "LEADER" },
+            });
+
+            return { success: true as const };
+        });
+
+        if (!txResult.success) {
+            return txResult;
+        }
+
+        revalidatePath("/guild");
+        revalidatePath("/", "layout");
+        return { success: true };
+    } catch (error) {
+        console.error("Erro ao transferir posse da guilda:", error);
+        return { success: false, error: "Erro ao transferir posse da guilda." };
+    }
+}
+
+/**
+ * Exclui permanentemente a guilda quando o fundador for o único membro (e não for protegida).
+ */
+export async function deleteGuild(guildId: string) {
+    const session = await auth();
+    const currentUserId = session?.user?.id;
+    if (!currentUserId) return { success: false, error: "Não autenticado." };
+
+    if (!guildId?.trim()) {
+        return { success: false, error: "ID da guilda inválido." };
+    }
+
+    try {
+        const txResult = await prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT id FROM guilds WHERE id = ${guildId} FOR UPDATE`;
+
+            const guild = await tx.guild.findUnique({
+                where: { id: guildId },
+                select: {
+                    id: true,
+                    slug: true,
+                    owner_id: true,
+                    members: {
+                        select: { user_id: true, role: true, is_active: true },
+                    },
+                },
+            });
+
+            if (!guild) {
+                return { success: false as const, error: "Guilda não encontrada." };
+            }
+
+            const governance = validateDeleteGuildGovernance({
+                ownerId: guild.owner_id,
+                actorUserId: currentUserId,
+                guildSlug: guild.slug,
+                protectedSlugs: getFounderGuildSlugs(),
+                members: guild.members.map((m) => ({
+                    userId: m.user_id,
+                    role: m.role,
+                    isActive: m.is_active,
+                })),
+            });
+
+            if (!governance.ok) {
+                return { success: false as const, error: governance.error };
+            }
+
+            await tx.guild.delete({
+                where: { id: guildId },
+            });
+
+            return { success: true as const };
+        });
+
+        if (!txResult.success) {
+            return txResult;
+        }
+
+        const cookieStore = await cookies();
+        clearActiveGuildCookieIfMatches(cookieStore, guildId);
+
+        revalidatePath("/", "layout");
+        revalidatePath("/guild");
+        revalidatePath("/randomizer");
+        return { success: true };
+    } catch (error) {
+        console.error("Erro ao excluir guilda:", error);
+        return { success: false, error: "Erro ao excluir guilda." };
     }
 }

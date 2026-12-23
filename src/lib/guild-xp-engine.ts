@@ -29,7 +29,8 @@ export const GUILD_SUBLINEAR_POWER = 0.65;
  * Garante que mais membros sempre ajudem a acelerar o progresso sem punir casualidade.
  */
 export function getGuildScaleFactor(activeMemberCount: number = 2): number {
-  const safeCount = Math.max(2, Math.min(activeMemberCount, 16));
+  const normalized = Number.isFinite(activeMemberCount) ? activeMemberCount : 2;
+  const safeCount = Math.max(2, Math.min(normalized, 16));
   return Math.pow(safeCount / 2, GUILD_SUBLINEAR_POWER);
 }
 
@@ -37,7 +38,7 @@ export function getGuildScaleFactor(activeMemberCount: number = 2): number {
  * Retorna o nível correspondente (1 a 25) para uma quantidade de XP e membros ativos.
  */
 export function calculateGuildLevelFromXP(xpPoints: number, activeMemberCount: number = 2): number {
-  if (xpPoints <= 0) return 1;
+  if (!Number.isFinite(xpPoints) || xpPoints <= 0) return 1;
 
   const scale = getGuildScaleFactor(activeMemberCount);
   const baseXP = GUILD_LEVEL_BASE_XP * scale;
@@ -51,13 +52,14 @@ export function calculateGuildLevelFromXP(xpPoints: number, activeMemberCount: n
  * Retorna o XP total acumulado necessário para alcançar um determinado nível.
  */
 export function calculateGuildXPForNextLevel(level: number, activeMemberCount: number = 2): number {
+  const safeLevel = Number.isFinite(level) ? Math.max(1, Math.floor(level)) : 1;
   const scale = getGuildScaleFactor(activeMemberCount);
   const baseXP = GUILD_LEVEL_BASE_XP * scale;
 
-  if (level >= MAX_GUILD_LEVEL) {
+  if (safeLevel >= MAX_GUILD_LEVEL) {
     return Math.floor(baseXP * Math.pow(MAX_GUILD_LEVEL - 1, GUILD_LEVEL_EXPONENT));
   }
-  return Math.floor(baseXP * Math.pow(level, GUILD_LEVEL_EXPONENT));
+  return Math.floor(baseXP * Math.pow(safeLevel, GUILD_LEVEL_EXPONENT));
 }
 
 /**
@@ -72,23 +74,27 @@ export function getGuildLevelProgress(
   nextLevelXP: number;
   progressPercentage: number;
 } {
+  const safeXP = Number.isFinite(xpPoints) ? Math.max(0, xpPoints) : 0;
+  const safeLevel = Number.isFinite(level)
+    ? Math.min(MAX_GUILD_LEVEL, Math.max(1, Math.floor(level)))
+    : 1;
   const scale = getGuildScaleFactor(activeMemberCount);
   const baseXP = GUILD_LEVEL_BASE_XP * scale;
 
-  if (level >= MAX_GUILD_LEVEL) {
+  if (safeLevel >= MAX_GUILD_LEVEL) {
     const maxThreshold = Math.floor(baseXP * Math.pow(MAX_GUILD_LEVEL - 1, GUILD_LEVEL_EXPONENT));
     return {
-      currentLevelXP: xpPoints,
+      currentLevelXP: safeXP,
       nextLevelXP: maxThreshold,
       progressPercentage: 100,
     };
   }
 
   const currentLevelBaseXP =
-    level === 1 ? 0 : Math.floor(baseXP * Math.pow(level - 1, GUILD_LEVEL_EXPONENT));
-  const nextLevelBaseXP = Math.floor(baseXP * Math.pow(level, GUILD_LEVEL_EXPONENT));
+    safeLevel === 1 ? 0 : Math.floor(baseXP * Math.pow(safeLevel - 1, GUILD_LEVEL_EXPONENT));
+  const nextLevelBaseXP = Math.floor(baseXP * Math.pow(safeLevel, GUILD_LEVEL_EXPONENT));
 
-  const xpInCurrentLevel = Math.max(0, xpPoints - currentLevelBaseXP);
+  const xpInCurrentLevel = Math.max(0, safeXP - currentLevelBaseXP);
   const xpNeededForNext = Math.max(1, nextLevelBaseXP - currentLevelBaseXP);
   const progressPercentage = Math.min(
     100,
@@ -96,7 +102,7 @@ export function getGuildLevelProgress(
   );
 
   return {
-    currentLevelXP: xpPoints,
+    currentLevelXP: safeXP,
     nextLevelXP: nextLevelBaseXP,
     progressPercentage,
   };

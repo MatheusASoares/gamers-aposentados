@@ -10,6 +10,7 @@ import {
     Landmark,
     Crown,
     Swords,
+    X,
 } from "lucide-react";
 import {
     DropdownMenu,
@@ -20,7 +21,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { type GuildSummaryDTO, switchActiveGuild } from "@/app/lib/guild-actions";
-import { GUILD_REWARDS_CATALOG } from "@/lib/constants/guild-rewards";
+import { resolveGuildCosmetic } from "@/lib/constants/guild-rewards";
 import { CreateGuildModal } from "./CreateGuildModal";
 import { JoinGuildModal } from "./JoinGuildModal";
 import { useRouter } from "next/navigation";
@@ -38,18 +39,14 @@ export function GuildSwitcher({ activeGuild, userGuilds }: GuildSwitcherProps) {
     const [isCreateOpen, setIsCreateOpen] = useState(false);
     const [isJoinOpen, setIsJoinOpen] = useState(false);
     const [isSwitching, setIsSwitching] = useState(false);
+    const [switchError, setSwitchError] = useState<string | null>(null);
 
-    const emblemReward = activeGuild?.equippedEmblem
-        ? GUILD_REWARDS_CATALOG.find(
-              (r) =>
-                  r.type === "EMBLEM" &&
-                  (r.name === activeGuild.equippedEmblem ||
-                      r.assetUrl === activeGuild.equippedEmblem ||
-                      r.id === activeGuild.equippedEmblem)
-          )
-        : GUILD_REWARDS_CATALOG.find(
-              (r) => r.type === "EMBLEM" && r.level <= Math.max(1, activeGuild?.level ?? 1)
-          ) || null;
+    const emblemReward = activeGuild
+        ? resolveGuildCosmetic("EMBLEM", activeGuild.equippedEmblem, {
+              guildLevel: activeGuild.level,
+              fallbackToUnlocked: true,
+          })
+        : null;
 
     const emblemAssetUrl =
         emblemReward?.assetUrl ||
@@ -57,12 +54,17 @@ export function GuildSwitcher({ activeGuild, userGuilds }: GuildSwitcherProps) {
 
     const handleSwitch = async (guildId: string) => {
         if (activeGuild?.id === guildId) return;
+        setSwitchError(null);
         setIsSwitching(true);
         try {
             const res = await switchActiveGuild(guildId);
-            if (res.success) {
-                router.refresh();
+            if (!res.success) {
+                setSwitchError(res.error || "Não foi possível trocar de guilda.");
+                return;
             }
+            router.refresh();
+        } catch {
+            setSwitchError("Falha na comunicação com o servidor ao trocar de guilda.");
         } finally {
             setIsSwitching(false);
         }
@@ -70,17 +72,23 @@ export function GuildSwitcher({ activeGuild, userGuilds }: GuildSwitcherProps) {
 
     return (
         <>
-            <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                    <button
-                        type="button"
-                        disabled={isSwitching}
-                        className={cn(
-                            "flex items-center justify-between gap-2 sm:gap-2.5 rounded-xl border border-white/10 bg-theme-card/90 px-2.5 sm:px-3.5 py-1.5 backdrop-blur-md transition-all hover:border-theme-primary/60 hover:bg-theme-card active:scale-95 focus:outline-none shadow-lg w-full max-w-[200px] sm:max-w-[280px] md:max-w-[340px]",
-                            activeGuild ? "shadow-[0_0_20px_rgba(0,0,0,0.6)]" : "border-dashed border-zinc-700 text-zinc-400"
-                        )}
-                        title="Alternar Guilda Ativa"
-                    >
+            <div className="relative w-full max-w-[200px] sm:max-w-[280px] md:max-w-[340px]">
+                <DropdownMenu
+                    onOpenChange={(open) => {
+                        if (open) setSwitchError(null);
+                    }}
+                >
+                    <DropdownMenuTrigger asChild>
+                        <button
+                            type="button"
+                            disabled={isSwitching}
+                            aria-busy={isSwitching}
+                            className={cn(
+                                "flex items-center justify-between gap-2 sm:gap-2.5 rounded-xl border border-white/10 bg-theme-card/90 px-2.5 sm:px-3.5 py-1.5 backdrop-blur-md transition-all hover:border-theme-primary/60 hover:bg-theme-card active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 shadow-lg w-full",
+                                activeGuild ? "shadow-[0_0_20px_rgba(0,0,0,0.6)]" : "border-dashed border-zinc-700 text-zinc-400"
+                            )}
+                            title="Alternar Guilda Ativa"
+                        >
                         <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
                             {/* Miniature Guild Emblem Crest Box */}
                             <div className="relative flex h-6 w-6 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg border border-theme-primary/40 bg-theme-card text-theme-primary shadow-[0_0_10px_var(--theme-glow)] overflow-hidden">
@@ -103,18 +111,18 @@ export function GuildSwitcher({ activeGuild, userGuilds }: GuildSwitcherProps) {
                                     <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-white truncate max-w-full">
                                         {activeGuild.name}
                                     </span>
-                                    <span className="hidden sm:flex text-[11px] font-bold text-zinc-300 uppercase tracking-wider items-center gap-1.5 mt-0.5">
+                                    <span className="hidden sm:flex text-xs font-bold text-zinc-300 uppercase tracking-wider items-center gap-1.5 mt-0.5 min-w-0 max-w-full">
                                         {activeGuild.myRole === "LEADER" ? (
-                                            <span className="text-amber-400 font-black flex items-center gap-1">
+                                            <span className="shrink-0 text-amber-400 font-black flex items-center gap-1">
                                                 <Crown className="h-3 w-3 inline" /> Líder
                                             </span>
                                         ) : (
-                                            <span className="text-cyan-400 font-bold flex items-center gap-1">
+                                            <span className="shrink-0 text-cyan-400 font-bold flex items-center gap-1">
                                                 <Swords className="h-3 w-3 inline" /> Membro
                                             </span>
                                         )}
-                                        <span className="text-zinc-500">•</span>
-                                        <span>{activeGuild.memberCount} {activeGuild.memberCount === 1 ? "membro" : "membros"}</span>
+                                        <span className="shrink-0 text-zinc-500" aria-hidden="true">•</span>
+                                        <span className="truncate">{activeGuild.memberCount} {activeGuild.memberCount === 1 ? "membro" : "membros"}</span>
                                     </span>
                                 </div>
                             ) : (
@@ -192,7 +200,7 @@ export function GuildSwitcher({ activeGuild, userGuilds }: GuildSwitcherProps) {
                         <button
                             type="button"
                             onClick={() => setIsJoinOpen(true)}
-                            className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 py-2 text-xs font-bold text-zinc-300 hover:border-theme-primary hover:text-white transition-all active:scale-95"
+                            className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-2.5 py-2 text-xs font-bold text-zinc-300 hover:border-theme-primary hover:text-white transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2]"
                         >
                             <Link2 className="h-3.5 w-3.5 text-cyan-400" />
                             Entrar
@@ -200,7 +208,7 @@ export function GuildSwitcher({ activeGuild, userGuilds }: GuildSwitcherProps) {
                         <button
                             type="button"
                             onClick={() => setIsCreateOpen(true)}
-                            className="flex items-center justify-center gap-1.5 rounded-xl border border-theme-primary/50 bg-theme-primary/20 px-2.5 py-2 text-xs font-black uppercase text-theme-primary hover:bg-theme-primary/30 hover:text-white transition-all active:scale-95 shadow-[0_0_12px_var(--theme-glow)]"
+                            className="flex items-center justify-center gap-1.5 rounded-xl border border-theme-primary/50 bg-theme-primary/20 px-2.5 py-2 text-xs font-black uppercase text-theme-primary hover:bg-theme-primary/30 hover:text-white transition-all active:scale-95 shadow-[0_0_12px_var(--theme-glow)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2]"
                         >
                             <Plus className="h-3.5 w-3.5" />
                             Criar
@@ -208,6 +216,24 @@ export function GuildSwitcher({ activeGuild, userGuilds }: GuildSwitcherProps) {
                     </div>
                 </DropdownMenuContent>
             </DropdownMenu>
+
+            {switchError && (
+                <div
+                    role="alert"
+                    className="absolute top-full left-1/2 -translate-x-1/2 md:left-0 md:translate-x-0 mt-2 z-[75] flex w-[min(90vw,20rem)] items-center justify-between gap-2.5 rounded-xl border border-rose-500/50 bg-zinc-950/95 px-3.5 py-2.5 text-xs font-bold text-rose-300 shadow-[0_10px_30px_rgba(0,0,0,0.85)] backdrop-blur-xl"
+                >
+                    <span className="min-w-0 break-words">{switchError}</span>
+                    <button
+                        type="button"
+                        onClick={() => setSwitchError(null)}
+                        aria-label="Fechar aviso de erro ao trocar de guilda"
+                        className="shrink-0 rounded-lg p-1 text-rose-300 hover:bg-rose-500/20 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+                    >
+                        <X className="h-3.5 w-3.5" />
+                    </button>
+                </div>
+            )}
+            </div>
 
             {/* Modals */}
             <CreateGuildModal

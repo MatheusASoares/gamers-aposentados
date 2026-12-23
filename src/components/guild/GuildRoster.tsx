@@ -4,18 +4,22 @@ import { useState } from "react";
 import {
     Crown,
     Swords,
+    Shield,
     MoreVertical,
     UserMinus,
     ArrowUpCircle,
     ArrowDownCircle,
     Loader2,
+    X,
 } from "lucide-react";
 import {
     toggleMemberActiveStatus,
     promoteMember,
     kickMember,
+    transferGuildOwnership,
     type ActiveGuildDetailsDTO,
 } from "@/app/lib/guild-actions";
+import { canManageMemberRoleOrKick } from "@/lib/guild-governance";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -39,7 +43,7 @@ interface GuildRosterProps {
     currentUserId: string;
 }
 
-interface MemberToKick {
+interface MemberActionTarget {
     userId: string;
     name: string;
     image: string | null;
@@ -51,25 +55,42 @@ export function GuildRoster({ guild, currentUserId }: GuildRosterProps) {
     const router = useRouter();
     const isLeader = guild.myRole === "LEADER";
     const [loadingUserId, setLoadingUserId] = useState<string | null>(null);
-    const [memberToKick, setMemberToKick] = useState<MemberToKick | null>(null);
+    const [actionError, setActionError] = useState<string | null>(null);
+    const [memberToKick, setMemberToKick] = useState<MemberActionTarget | null>(null);
     const [isKicking, setIsKicking] = useState(false);
+    const [memberToTransfer, setMemberToTransfer] = useState<MemberActionTarget | null>(null);
+    const [isTransferring, setIsTransferring] = useState(false);
 
     const handleToggleActive = async (targetUserId: string, currentActive: boolean) => {
         if (!isLeader) return;
+        setActionError(null);
         setLoadingUserId(targetUserId);
         try {
-            await toggleMemberActiveStatus(guild.id, targetUserId, !currentActive);
+            const res = await toggleMemberActiveStatus(guild.id, targetUserId, !currentActive);
+            if (!res.success) {
+                setActionError(res.error || "Erro ao atualizar status do membro.");
+                return;
+            }
             router.refresh();
+        } catch {
+            setActionError("Falha na comunicação com o servidor.");
         } finally {
             setLoadingUserId(null);
         }
     };
 
     const handlePromote = async (targetUserId: string, newRole: "LEADER" | "MEMBER") => {
+        setActionError(null);
         setLoadingUserId(targetUserId);
         try {
-            await promoteMember(guild.id, targetUserId, newRole);
+            const res = await promoteMember(guild.id, targetUserId, newRole);
+            if (!res.success) {
+                setActionError(res.error || "Erro ao alterar cargo do membro.");
+                return;
+            }
             router.refresh();
+        } catch {
+            setActionError("Falha na comunicação com o servidor.");
         } finally {
             setLoadingUserId(null);
         }
@@ -77,16 +98,46 @@ export function GuildRoster({ guild, currentUserId }: GuildRosterProps) {
 
     const handleConfirmKick = async () => {
         if (!memberToKick) return;
+        setActionError(null);
         setIsKicking(true);
         setLoadingUserId(memberToKick.userId);
         try {
-            await kickMember(guild.id, memberToKick.userId);
+            const res = await kickMember(guild.id, memberToKick.userId);
+            if (!res.success) {
+                setActionError(res.error || "Erro ao expulsar membro.");
+                setMemberToKick(null);
+                return;
+            }
             setMemberToKick(null);
             router.refresh();
         } catch (error) {
             console.error("Erro ao expulsar membro:", error);
+            setActionError("Falha na comunicação com o servidor.");
         } finally {
             setIsKicking(false);
+            setLoadingUserId(null);
+        }
+    };
+
+    const handleConfirmTransfer = async () => {
+        if (!memberToTransfer) return;
+        setActionError(null);
+        setIsTransferring(true);
+        setLoadingUserId(memberToTransfer.userId);
+        try {
+            const res = await transferGuildOwnership(guild.id, memberToTransfer.userId);
+            if (!res.success) {
+                setActionError(res.error || "Erro ao transferir posse da guilda.");
+                setMemberToTransfer(null);
+                return;
+            }
+            setMemberToTransfer(null);
+            router.refresh();
+        } catch (error) {
+            console.error("Erro ao transferir posse:", error);
+            setActionError("Falha na comunicação com o servidor.");
+        } finally {
+            setIsTransferring(false);
             setLoadingUserId(null);
         }
     };
@@ -117,10 +168,42 @@ export function GuildRoster({ guild, currentUserId }: GuildRosterProps) {
                 </div>
             </div>
 
+            {actionError && (
+                <div
+                    role="alert"
+                    className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs font-bold text-rose-300"
+                >
+                    <span>{actionError}</span>
+                    <button
+                        type="button"
+                        onClick={() => setActionError(null)}
+                        aria-label="Fechar aviso de erro"
+                        className="shrink-0 rounded-lg p-1 text-rose-300 hover:bg-rose-500/20 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+                    >
+                        <X className="h-3.5 w-3.5" />
+                    </button>
+                </div>
+            )}
+
             <div className="grid grid-cols-1 gap-3">
                 {guild.members.map((m) => {
                     const isSelf = m.userId === currentUserId;
                     const isLoading = loadingUserId === m.userId;
+                    const isLastActiveMember = m.isActive && guild.activeMemberCount <= 1;
+                    const permissions = canManageMemberRoleOrKick({
+                        actorRole: guild.myRole,
+                        actorIsOwner: guild.isOwner,
+                        actorUserId: currentUserId,
+                        targetMember: {
+                            userId: m.userId,
+                            role: m.role,
+                            isOwner: m.isOwner,
+                        },
+                    });
+                    const hasAnyMenuAction =
+                        permissions.canChangeRole ||
+                        permissions.canKick ||
+                        permissions.canTransferOwnership;
 
                     return (
                         <div
@@ -148,7 +231,7 @@ export function GuildRoster({ guild, currentUserId }: GuildRosterProps) {
                                             {m.name.slice(0, 2).toUpperCase()}
                                         </div>
                                     )}
-                                    <div className="absolute bottom-0 right-0 bg-zinc-950/90 px-1 text-[10px] font-black text-amber-400 border-t border-l border-zinc-800">
+                                    <div className="absolute bottom-0 right-0 bg-zinc-950/90 px-1 py-0.5 text-xs leading-none font-black text-amber-400 border-t border-l border-zinc-800">
                                         Nv{m.level}
                                     </div>
                                 </div>
@@ -163,9 +246,13 @@ export function GuildRoster({ guild, currentUserId }: GuildRosterProps) {
                                                 Você
                                             </span>
                                         )}
-                                        {m.role === "LEADER" ? (
+                                        {m.isOwner ? (
+                                            <span className="flex items-center gap-1 rounded-md border border-amber-400/60 bg-amber-500/20 px-2 py-0.5 text-xs font-black text-amber-300 uppercase tracking-wider">
+                                                <Crown className="h-3 w-3" /> Fundador
+                                            </span>
+                                        ) : m.role === "LEADER" ? (
                                             <span className="flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-black text-amber-400 uppercase tracking-wider">
-                                                <Crown className="h-3 w-3" /> Líder
+                                                <Shield className="h-3 w-3" /> Líder
                                             </span>
                                         ) : (
                                             <span className="flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800/80 px-2 py-0.5 text-xs font-bold text-zinc-400 uppercase tracking-wider">
@@ -173,18 +260,18 @@ export function GuildRoster({ guild, currentUserId }: GuildRosterProps) {
                                             </span>
                                         )}
                                     </div>
-                                    <div className="flex items-center gap-2 text-xs text-zinc-400">
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-400">
                                         {m.equippedTitle ? (
-                                            <span className="text-[11px] font-bold text-[#bd0df2]">
+                                            <span className="text-xs font-bold text-[#bd0df2] truncate max-w-full">
                                                 {m.equippedTitle}
                                             </span>
                                         ) : (
-                                            <span className="text-[11px] text-zinc-500 font-mono">
+                                            <span className="text-xs text-zinc-400 font-mono">
                                                 {m.xpPoints} XP
                                             </span>
                                         )}
-                                        <span>•</span>
-                                        <span className="text-[10px] text-zinc-500">
+                                        <span aria-hidden="true">•</span>
+                                        <span className="text-xs text-zinc-400">
                                             Desde {new Date(m.joinedAt).toLocaleDateString("pt-BR")}
                                         </span>
                                     </div>
@@ -197,15 +284,19 @@ export function GuildRoster({ guild, currentUserId }: GuildRosterProps) {
                                 {isLeader ? (
                                     <button
                                         type="button"
-                                        disabled={isLoading}
+                                        disabled={isLoading || isLastActiveMember}
                                         onClick={() => handleToggleActive(m.userId, m.isActive)}
                                         className={cn(
-                                            "flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-black uppercase tracking-wider transition-all active:scale-95",
+                                            "flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-black uppercase tracking-wider transition-all active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950",
                                             m.isActive
                                                 ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 shadow-[0_0_10px_rgba(16,185,129,0.2)]"
                                                 : "border-zinc-800 bg-zinc-900/80 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
                                         )}
-                                        title="Clique para alternar entre Ativo no Randomizer e Espectador"
+                                        title={
+                                            isLastActiveMember
+                                                ? "A guilda precisa manter pelo menos 1 membro ativo no Randomizer."
+                                                : "Clique para alternar entre Ativo no Randomizer e Espectador"
+                                        }
                                     >
                                         {isLoading ? (
                                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -234,52 +325,73 @@ export function GuildRoster({ guild, currentUserId }: GuildRosterProps) {
                                     </span>
                                 )}
 
-                                {/* Leader Action Dropdown (Promote, Demote, Kick) */}
-                                {isLeader && !isSelf && (
+                                {/* Leader / Founder Action Dropdown (Promote, Demote, Transfer Ownership, Kick) */}
+                                {hasAnyMenuAction && (
                                     <DropdownMenu>
                                         <DropdownMenuTrigger asChild>
                                             <button
                                                 type="button"
                                                 disabled={isLoading}
-                                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-theme/40 bg-theme-card/80 text-zinc-400 hover:text-theme-primary hover:border-theme-primary/60 transition-all"
+                                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-theme/40 bg-theme-card/80 text-zinc-400 hover:text-theme-primary hover:border-theme-primary/60 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
                                                 title="Opções de Membro"
+                                                aria-label={`Opções de ${m.name}`}
                                             >
                                                 <MoreVertical className="h-4 w-4" />
                                             </button>
                                         </DropdownMenuTrigger>
-                                        <DropdownMenuContent align="end" className="w-48 border border-theme bg-theme-card p-1 shadow-2xl backdrop-blur-xl">
-                                            {m.role === "MEMBER" ? (
+                                        <DropdownMenuContent align="end" className="w-52 border border-theme bg-theme-card p-1 shadow-2xl backdrop-blur-xl">
+                                            {permissions.canChangeRole &&
+                                                (m.role === "MEMBER" ? (
+                                                    <DropdownMenuItem
+                                                        onClick={() => handlePromote(m.userId, "LEADER")}
+                                                        className="flex items-center gap-2 text-xs font-bold text-amber-400 cursor-pointer"
+                                                    >
+                                                        <ArrowUpCircle className="h-4 w-4" />
+                                                        Promover a Líder
+                                                    </DropdownMenuItem>
+                                                ) : (
+                                                    <DropdownMenuItem
+                                                        onClick={() => handlePromote(m.userId, "MEMBER")}
+                                                        className="flex items-center gap-2 text-xs font-bold text-zinc-400 cursor-pointer"
+                                                    >
+                                                        <ArrowDownCircle className="h-4 w-4" />
+                                                        Rebaixar para Membro
+                                                    </DropdownMenuItem>
+                                                ))}
+                                            {permissions.canTransferOwnership && (
                                                 <DropdownMenuItem
-                                                    onClick={() => handlePromote(m.userId, "LEADER")}
-                                                    className="flex items-center gap-2 text-xs font-bold text-amber-400 cursor-pointer"
+                                                    onClick={() =>
+                                                        setMemberToTransfer({
+                                                            userId: m.userId,
+                                                            name: m.name,
+                                                            image: m.image,
+                                                            role: m.role,
+                                                            level: m.level,
+                                                        })
+                                                    }
+                                                    className="flex items-center gap-2 text-xs font-bold text-amber-300 focus:bg-amber-500/15 focus:text-amber-200 cursor-pointer"
                                                 >
-                                                    <ArrowUpCircle className="h-4 w-4" />
-                                                    Promover a Líder
-                                                </DropdownMenuItem>
-                                            ) : (
-                                                <DropdownMenuItem
-                                                    onClick={() => handlePromote(m.userId, "MEMBER")}
-                                                    className="flex items-center gap-2 text-xs font-bold text-zinc-400 cursor-pointer"
-                                                >
-                                                    <ArrowDownCircle className="h-4 w-4" />
-                                                    Rebaixar para Membro
+                                                    <Crown className="h-4 w-4" />
+                                                    Transferir Posse
                                                 </DropdownMenuItem>
                                             )}
-                                            <DropdownMenuItem
-                                                onClick={() =>
-                                                    setMemberToKick({
-                                                        userId: m.userId,
-                                                        name: m.name,
-                                                        image: m.image,
-                                                        role: m.role,
-                                                        level: m.level,
-                                                    })
-                                                }
-                                                className="flex items-center gap-2 text-xs font-bold text-rose-400 focus:bg-rose-500/15 focus:text-rose-300 cursor-pointer"
-                                            >
-                                                <UserMinus className="h-4 w-4" />
-                                                Expulsar da Guilda
-                                            </DropdownMenuItem>
+                                            {permissions.canKick && (
+                                                <DropdownMenuItem
+                                                    onClick={() =>
+                                                        setMemberToKick({
+                                                            userId: m.userId,
+                                                            name: m.name,
+                                                            image: m.image,
+                                                            role: m.role,
+                                                            level: m.level,
+                                                        })
+                                                    }
+                                                    className="flex items-center gap-2 text-xs font-bold text-rose-400 focus:bg-rose-500/15 focus:text-rose-300 cursor-pointer"
+                                                >
+                                                    <UserMinus className="h-4 w-4" />
+                                                    Expulsar da Guilda
+                                                </DropdownMenuItem>
+                                            )}
                                         </DropdownMenuContent>
                                     </DropdownMenu>
                                 )}
@@ -301,7 +413,7 @@ export function GuildRoster({ guild, currentUserId }: GuildRosterProps) {
                                 <DialogTitle className="text-lg font-black uppercase tracking-wider text-white">
                                     Expulsar Membro
                                 </DialogTitle>
-                                <span className="text-[11px] font-bold text-rose-400 uppercase tracking-widest">
+                                <span className="text-xs font-bold text-rose-400 uppercase tracking-widest">
                                     Ação Destrutiva Irreversível
                                 </span>
                             </div>
@@ -327,7 +439,7 @@ export function GuildRoster({ guild, currentUserId }: GuildRosterProps) {
                                         {memberToKick.name.slice(0, 2).toUpperCase()}
                                     </div>
                                 )}
-                                <div className="absolute bottom-0 right-0 bg-zinc-950/90 px-1 text-[8px] font-black text-amber-400 border-t border-l border-zinc-800">
+                                <div className="absolute bottom-0 right-0 bg-zinc-950/90 px-1 py-0.5 text-xs leading-none font-black text-amber-400 border-t border-l border-zinc-800">
                                     Nv{memberToKick.level}
                                 </div>
                             </div>
@@ -366,6 +478,93 @@ export function GuildRoster({ guild, currentUserId }: GuildRosterProps) {
                                 <>
                                     <UserMinus className="h-4 w-4" />
                                     Sim, Expulsar Membro
+                                </>
+                            )}
+                        </button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Modal de Confirmação de Transferência de Posse */}
+            <Dialog
+                open={!!memberToTransfer}
+                onOpenChange={(open) => !open && !isTransferring && setMemberToTransfer(null)}
+            >
+                <DialogContent className="border border-amber-500/50 bg-zinc-950/95 p-6 shadow-[0_0_50px_rgba(245,158,11,0.25)] backdrop-blur-2xl sm:max-w-md">
+                    <DialogHeader className="space-y-3 text-left">
+                        <div className="flex items-center gap-3">
+                            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-500/50 bg-amber-500/15 text-amber-300 shadow-[0_0_20px_rgba(245,158,11,0.3)]">
+                                <Crown className="h-6 w-6" />
+                            </div>
+                            <div>
+                                <DialogTitle className="text-lg font-black uppercase tracking-wider text-white">
+                                    Transferir Posse
+                                </DialogTitle>
+                                <span className="text-xs font-bold text-amber-400 uppercase tracking-widest">
+                                    Novo Fundador da Guilda
+                                </span>
+                            </div>
+                        </div>
+                        <DialogDescription className="text-xs text-zinc-300 leading-relaxed pt-1">
+                            Você está prestes a transferir a posse de <strong className="text-white font-bold">{guild.name}</strong>. O novo fundador será promovido a Líder e você permanecerá como co-líder.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    {memberToTransfer && (
+                        <div className="flex items-center gap-3 rounded-xl border border-amber-500/30 bg-zinc-900/70 p-3.5 my-2">
+                            <div className="relative h-12 w-12 shrink-0 rounded-xl overflow-hidden border border-amber-500/40 bg-zinc-800">
+                                {memberToTransfer.image ? (
+                                    <Image
+                                        src={memberToTransfer.image}
+                                        alt={memberToTransfer.name}
+                                        fill
+                                        sizes="48px"
+                                        className="object-cover"
+                                    />
+                                ) : (
+                                    <div className="flex h-full w-full items-center justify-center bg-zinc-800 text-sm font-black text-zinc-400">
+                                        {memberToTransfer.name.slice(0, 2).toUpperCase()}
+                                    </div>
+                                )}
+                                <div className="absolute bottom-0 right-0 bg-zinc-950/90 px-1 text-xs font-black text-amber-400 border-t border-l border-zinc-800">
+                                    Nv{memberToTransfer.level}
+                                </div>
+                            </div>
+                            <div className="flex flex-col min-w-0">
+                                <span className="text-sm font-black text-white truncate">
+                                    {memberToTransfer.name}
+                                </span>
+                                <span className="text-xs text-zinc-400">
+                                    Cargo Atual: {memberToTransfer.role === "LEADER" ? "Líder" : "Membro"}
+                                </span>
+                            </div>
+                        </div>
+                    )}
+
+                    <DialogFooter className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
+                        <button
+                            type="button"
+                            disabled={isTransferring}
+                            onClick={() => setMemberToTransfer(null)}
+                            className="rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2.5 text-xs font-bold text-zinc-300 hover:bg-zinc-800 hover:text-white transition-all disabled:opacity-50"
+                        >
+                            Cancelar
+                        </button>
+                        <button
+                            type="button"
+                            disabled={isTransferring}
+                            onClick={handleConfirmTransfer}
+                            className="flex items-center justify-center gap-2 rounded-xl border border-amber-500/80 bg-amber-600/30 px-5 py-2.5 text-xs font-black uppercase tracking-wider text-amber-100 hover:bg-amber-600 hover:text-white shadow-[0_0_20px_rgba(245,158,11,0.35)] transition-all active:scale-95 disabled:opacity-50"
+                        >
+                            {isTransferring ? (
+                                <>
+                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                    Transferindo...
+                                </>
+                            ) : (
+                                <>
+                                    <Crown className="h-4 w-4" />
+                                    Confirmar Transferência
                                 </>
                             )}
                         </button>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import Image from "next/image";
 import {
     Shield,
@@ -42,47 +42,63 @@ import { CreateGuildModal } from "./CreateGuildModal";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { getGuildLevelProgress } from "@/lib/guild-xp-engine";
-import { GUILD_REWARDS_CATALOG } from "@/lib/constants/guild-rewards";
+import { resolveGuildCosmetic } from "@/lib/constants/guild-rewards";
 import { BannerFxOverlay } from "@/components/profile/banner-fx-overlay";
+import { canLeaveGuildButton } from "@/lib/guild-governance";
+import { copyTextSafely } from "@/lib/guild-client-ux";
 
 interface GuildHeaderProps {
     guild: ActiveGuildDetailsDTO;
     stats: {
         totalCompletedGames: number;
         totalPools: number;
-        totalHoursPlayed: number;
+        totalPlatinums: number;
+        /** @deprecated Use totalPlatinums. */
+        totalHoursPlayed?: number;
         totalMembers: number;
     };
-    currentUserId: string;
 }
 
 export function GuildHeader({ guild, stats }: GuildHeaderProps) {
     const router = useRouter();
     const isLeader = guild.myRole === "LEADER";
+    const canLeave = canLeaveGuildButton({ isOwner: guild.isOwner });
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isCreateOpen, setIsCreateOpen] = useState(false);
     const [copied, setCopied] = useState(false);
+    const [copyError, setCopyError] = useState<string | null>(null);
+    const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [isLeaving, setIsLeaving] = useState(false);
     const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
     const [leaveError, setLeaveError] = useState<string | null>(null);
+
+    useEffect(() => {
+        return () => {
+            if (copyTimeoutRef.current) {
+                clearTimeout(copyTimeoutRef.current);
+                copyTimeoutRef.current = null;
+            }
+        };
+    }, []);
 
 
     // XP calculation via guild engine (adapted to active members)
     const activeMembers = Math.max(2, guild.members.filter((m) => m.isActive).length);
     const { nextLevelXP, progressPercentage } = getGuildLevelProgress(guild.xpPoints, guild.level, activeMembers);
 
-    // Find equipped cosmetics with reliable fallback
-    const bannerItem = guild.equippedBanner
-        ? GUILD_REWARDS_CATALOG.find((r) => r.type === "BANNER" && (r.name === guild.equippedBanner || r.assetUrl === guild.equippedBanner || r.id === guild.equippedBanner))
-        : GUILD_REWARDS_CATALOG.find((r) => r.type === "BANNER" && r.level <= Math.max(3, guild.level)) || GUILD_REWARDS_CATALOG.find((r) => r.type === "BANNER");
+    // Find equipped cosmetics strictly enforcing unlock level
+    const bannerItem = resolveGuildCosmetic("BANNER", guild.equippedBanner, {
+        guildLevel: guild.level,
+        fallbackToUnlocked: true,
+    });
 
-    const emblemItem = guild.equippedEmblem
-        ? GUILD_REWARDS_CATALOG.find((r) => r.type === "EMBLEM" && (r.name === guild.equippedEmblem || r.id === guild.equippedEmblem))
-        : null;
+    const emblemItem = resolveGuildCosmetic("EMBLEM", guild.equippedEmblem, {
+        guildLevel: guild.level,
+    });
 
-    const titleItem = guild.equippedTitle
-        ? GUILD_REWARDS_CATALOG.find((r) => r.type === "TITLE" && (r.name === guild.equippedTitle || r.id === guild.equippedTitle))
-        : null;
+    const titleItem = resolveGuildCosmetic("TITLE", guild.equippedTitle, {
+        guildLevel: guild.level,
+    });
 
     const renderTitleIcon = (iconName?: string, className = "h-4 w-4") => {
         switch (iconName) {
@@ -126,11 +142,33 @@ export function GuildHeader({ guild, stats }: GuildHeaderProps) {
         }
     };
 
-    const handleCopyInvite = () => {
+    const handleCopyInvite = async () => {
+        if (copyTimeoutRef.current) {
+            clearTimeout(copyTimeoutRef.current);
+            copyTimeoutRef.current = null;
+        }
         const url = `${window.location.origin}/invite/${guild.inviteCode}`;
-        navigator.clipboard.writeText(url);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2500);
+        const result = await copyTextSafely(
+            url,
+            typeof navigator !== "undefined" ? navigator.clipboard : null
+        );
+
+        if (result.ok) {
+            setCopyError(null);
+            setCopied(true);
+            copyTimeoutRef.current = setTimeout(() => {
+                setCopied(false);
+                copyTimeoutRef.current = null;
+            }, 2500);
+            return;
+        }
+
+        setCopied(false);
+        setCopyError("Não foi possível copiar o link. Selecione o código acima.");
+        copyTimeoutRef.current = setTimeout(() => {
+            setCopyError(null);
+            copyTimeoutRef.current = null;
+        }, 4500);
     };
 
     const handleConfirmLeave = async () => {
@@ -303,6 +341,14 @@ export function GuildHeader({ guild, stats }: GuildHeaderProps) {
                                     )}
                                 </button>
                             </div>
+                            {copyError && (
+                                <p
+                                    role="alert"
+                                    className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-bold text-amber-300"
+                                >
+                                    {copyError}
+                                </p>
+                            )}
 
                             {/* Actions Buttons */}
 
@@ -315,7 +361,7 @@ export function GuildHeader({ guild, stats }: GuildHeaderProps) {
                                     <Plus className="h-3.5 w-3.5 text-theme-primary" />
                                     <span>Nova Guilda</span>
                                 </button>
-                            {isLeader ? (
+                            {isLeader && (
                                 <button
                                     type="button"
                                     onClick={() => setIsSettingsOpen(true)}
@@ -324,20 +370,19 @@ export function GuildHeader({ guild, stats }: GuildHeaderProps) {
                                     <Settings className="h-3.5 w-3.5 text-theme-primary" />
                                     <span>Editar Informações</span>
                                 </button>
-                            ) : (
-                                !guild.isOwner && (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setLeaveError(null);
-                                            setIsLeaveModalOpen(true);
-                                        }}
-                                        className="flex items-center justify-center gap-2 rounded-xl border border-red-500/40 bg-red-950/40 py-2 px-3 text-xs font-black uppercase tracking-wider text-red-300 hover:bg-red-900/60 transition-all shadow-sm active:scale-95"
-                                    >
-                                        <LogOut className="h-3.5 w-3.5" />
-                                        <span>Sair da Guilda</span>
-                                    </button>
-                                )
+                            )}
+                            {canLeave && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setLeaveError(null);
+                                        setIsLeaveModalOpen(true);
+                                    }}
+                                    className="flex items-center justify-center gap-2 rounded-xl border border-red-500/40 bg-red-950/40 py-2 px-3 text-xs font-black uppercase tracking-wider text-red-300 hover:bg-red-900/60 transition-all shadow-sm active:scale-95"
+                                >
+                                    <LogOut className="h-3.5 w-3.5" />
+                                    <span>Sair da Guilda</span>
+                                </button>
                             )}
                         </div>
                     </div>
@@ -401,7 +446,7 @@ export function GuildHeader({ guild, stats }: GuildHeaderProps) {
                             Platinas do Grupo
                         </span>
                         <span className="text-xl sm:text-2xl font-black text-white">
-                            {stats.totalHoursPlayed} 🏆
+                            {stats.totalPlatinums} 🏆
                         </span>
                     </div>
                 </div>
@@ -432,7 +477,7 @@ export function GuildHeader({ guild, stats }: GuildHeaderProps) {
                                 <DialogTitle className="text-lg font-black uppercase tracking-wider text-white">
                                     Sair da Guilda
                                 </DialogTitle>
-                                <span className="text-[11px] font-bold text-rose-400 uppercase tracking-widest">
+                                <span className="text-xs font-bold text-rose-400 uppercase tracking-widest">
                                     Confirmação de Deserção
                                 </span>
                             </div>

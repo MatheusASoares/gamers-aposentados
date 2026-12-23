@@ -8,7 +8,7 @@ import { Metadata } from "next";
 
 import { GuildRewardsCustomizationModule } from "@/components/guild/GuildRewardsCustomizationModule";
 import { GuildMascotCompanion } from "@/components/guild/GuildMascotCompanion";
-import { GUILD_REWARDS_CATALOG } from "@/lib/constants/guild-rewards";
+import { resolveGuildCosmetic } from "@/lib/constants/guild-rewards";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -33,23 +33,18 @@ export default async function GuildPage() {
     const stats = (await getGuildStats(activeGuild.id)) || {
         totalCompletedGames: 0,
         totalPools: 0,
+        totalPlatinums: 0,
         totalHoursPlayed: 0,
         totalMembers: activeGuild.memberCount,
     };
 
-    const mascotItem = activeGuild.equippedMascot
-        ? GUILD_REWARDS_CATALOG.find(
-            (r) =>
-                r.type === "MASCOT" &&
-                (r.name.toLowerCase() === activeGuild.equippedMascot?.toLowerCase() ||
-                    r.assetUrl === activeGuild.equippedMascot ||
-                    r.id === activeGuild.equippedMascot ||
-                    r.name.toLowerCase().includes(activeGuild.equippedMascot?.toLowerCase() || ""))
-        )
-        : GUILD_REWARDS_CATALOG.find((r) => r.type === "MASCOT" && r.level <= Math.max(2, activeGuild.level)) || GUILD_REWARDS_CATALOG.find((r) => r.type === "MASCOT") || null;
+    const mascotItem = resolveGuildCosmetic("MASCOT", activeGuild.equippedMascot, {
+        guildLevel: activeGuild.level,
+        fallbackToUnlocked: true,
+    });
 
     return (
-        <div className="mx-auto flex w-full max-w-[1920px] flex-col gap-6 sm:gap-8 px-1 sm:px-6 py-4 sm:py-8 md:px-8 lg:px-12 pb-24 select-none">
+        <div className="mx-auto flex w-full max-w-[1920px] flex-col gap-6 sm:gap-8 px-1 sm:px-6 py-4 sm:py-8 md:px-8 lg:px-12 pb-24">
             {/* Top Page Header (Dual-Paradigm: Lado a Lado no Mobile & Desktop) */}
             <div className="relative flex flex-row items-center justify-between gap-3 sm:gap-6">
                 <div className="space-y-0.5 sm:space-y-1.5 flex-1 min-w-0">
@@ -67,7 +62,6 @@ export default async function GuildPage() {
                         <GuildMascotCompanion
                             key={`top-mascot-${mascotItem.id}-${activeGuild.equippedMascot || "none"}`}
                             mascot={mascotItem}
-                            guildLevel={activeGuild.level}
                             size="md"
                             interactive={true}
                             bubblePosition="left"
@@ -80,13 +74,13 @@ export default async function GuildPage() {
             <GuildHeader
                 guild={activeGuild}
                 stats={stats}
-                currentUserId={session.user.id}
             />
 
             {/* 2. Armário de Recompensas e Customização de Prestígio */}
             <GuildRewardsCustomizationModule
+                key={activeGuild.id}
+                guildId={activeGuild.id}
                 guildLevel={activeGuild.level}
-                guildName={activeGuild.name}
                 isLeader={activeGuild.myRole === "LEADER"}
                 equippedBanner={activeGuild.equippedBanner}
                 equippedEmblem={activeGuild.equippedEmblem}
@@ -96,6 +90,7 @@ export default async function GuildPage() {
 
             {/* 3. Quartel de Membros com Gerenciamento e Toggle Ativo/Inativo */}
             <GuildRoster
+                key={activeGuild.id}
                 guild={activeGuild}
                 currentUserId={session.user.id}
             />

@@ -246,7 +246,6 @@ export function GuildDashboardWidget({ guild, stats }: GuildDashboardWidgetProps
                             <div className="relative z-10 flex flex-col items-center justify-center">
                                 <GuildMascotCompanion
                                     mascot={mascotItem}
-                                    guildLevel={guild.level}
                                     size="sm"
                                     interactive={true}
                                     bubblePosition="top"

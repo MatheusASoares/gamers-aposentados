@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Settings, Sparkles, Loader2, Link2, Dices, Layers } from "lucide-react";
+import { Settings, Sparkles, Loader2, Link2, Dices, Layers, Trash2, Wand2, RotateCcw } from "lucide-react";
 import {
     Dialog,
     DialogContent,
@@ -9,7 +9,20 @@ import {
     DialogTitle,
     DialogDescription,
 } from "@/components/ui/dialog";
-import { updateGuildSettings, type ActiveGuildDetailsDTO } from "@/app/lib/guild-actions";
+import { deleteGuild, updateGuildSettings, type ActiveGuildDetailsDTO } from "@/app/lib/guild-actions";
+import {
+    clampNominationForUi,
+    deriveInviteCodeFromGuildName,
+    DEFAULT_MAIN_QUEST_NOMINATIONS,
+    DEFAULT_SIDE_QUEST_NOMINATIONS,
+    GUILD_DESCRIPTION_MAX,
+    GUILD_INVITE_CODE_MAX,
+    GUILD_INVITE_CODE_MIN,
+    GUILD_NAME_MAX,
+    GUILD_NAME_MIN,
+    GUILD_NOMINATIONS_MAX,
+    GUILD_NOMINATIONS_MIN,
+} from "@/lib/guild-validation";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 
@@ -23,15 +36,21 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
     const router = useRouter();
     const [name, setName] = useState(guild.name);
     const [inviteCode, setInviteCode] = useState(guild.inviteCode);
-    const [isCustomCode, setIsCustomCode] = useState(false);
     const [description, setDescription] = useState(guild.description || "");
     const [questMode, setQuestMode] = useState<"ONLY_MAIN" | "MAIN_AND_SIDE">(
         (guild.questMode as "ONLY_MAIN" | "MAIN_AND_SIDE") || "MAIN_AND_SIDE"
     );
-    const [mainNominations, setMainNominations] = useState<number>(guild.mainQuestNominations || 2);
-    const [sideNominations, setSideNominations] = useState<number>(guild.sideQuestNominations || 3);
+    const [mainNominations, setMainNominations] = useState<number>(
+        clampNominationForUi(guild.mainQuestNominations, DEFAULT_MAIN_QUEST_NOMINATIONS)
+    );
+    const [sideNominations, setSideNominations] = useState<number>(
+        clampNominationForUi(guild.sideQuestNominations, DEFAULT_SIDE_QUEST_NOMINATIONS)
+    );
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [deleteConfirmName, setDeleteConfirmName] = useState("");
+    const [isDeleting, setIsDeleting] = useState(false);
+    const [deleteError, setDeleteError] = useState<string | null>(null);
 
     // Sync initial state when modal opens
     useEffect(() => {
@@ -40,61 +59,98 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
             setInviteCode(guild.inviteCode);
             setDescription(guild.description || "");
             setQuestMode((guild.questMode as "ONLY_MAIN" | "MAIN_AND_SIDE") || "MAIN_AND_SIDE");
-            setMainNominations(guild.mainQuestNominations || 2);
-            setSideNominations(guild.sideQuestNominations || 3);
-            setIsCustomCode(false);
+            setMainNominations(
+                clampNominationForUi(guild.mainQuestNominations, DEFAULT_MAIN_QUEST_NOMINATIONS)
+            );
+            setSideNominations(
+                clampNominationForUi(guild.sideQuestNominations, DEFAULT_SIDE_QUEST_NOMINATIONS)
+            );
             setError(null);
+            setDeleteConfirmName("");
+            setDeleteError(null);
         }
     }, [isOpen, guild]);
 
-    // Reactively derive invite code from guild name if not manually customized
-    const handleNameChange = (newName: string) => {
-        setName(newName);
-        if (!isCustomCode) {
-            const derivedCode = newName
-                .toUpperCase()
-                .normalize("NFD")
-                .replace(/[\u0300-\u036f]/g, "")
-                .replace(/[^A-Z0-9]/g, "")
-                .slice(0, 16);
-            if (derivedCode.length >= 3) {
-                setInviteCode(derivedCode);
+    const handleDeleteGuild = async () => {
+        if (deleteConfirmName.trim() !== guild.name.trim()) {
+            setDeleteError("Digite o nome exato da guilda para confirmar a exclusão.");
+            return;
+        }
+        setDeleteError(null);
+        setIsDeleting(true);
+        try {
+            const res = await deleteGuild(guild.id);
+            if (!res.success) {
+                setDeleteError(res.error || "Erro ao excluir guilda.");
+                return;
             }
+            onClose();
+            router.push("/guild");
+            router.refresh();
+        } catch {
+            setDeleteError("Falha na comunicação com o servidor.");
+        } finally {
+            setIsDeleting(false);
         }
     };
 
+    const derivedInviteCode = deriveInviteCodeFromGuildName(name);
+    const isInviteCodeChanged = inviteCode.trim() !== guild.inviteCode.trim();
+
+    const handleNameChange = (newName: string) => {
+        setName(newName);
+    };
+
     const handleInviteCodeChange = (newCode: string) => {
-        setIsCustomCode(true);
         const clean = newCode
             .toUpperCase()
             .replace(/[^A-Z0-9-]/g, "")
-            .slice(0, 20);
+            .slice(0, GUILD_INVITE_CODE_MAX);
         setInviteCode(clean);
+    };
+
+    const handleDeriveInviteCode = () => {
+        if (derivedInviteCode) {
+            setInviteCode(derivedInviteCode);
+        }
+    };
+
+    const handleRestoreInviteCode = () => {
+        setInviteCode(guild.inviteCode);
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setError(null);
 
-        if (name.trim().length < 3) {
-            setError("O nome da guilda deve ter pelo menos 3 caracteres.");
+        const trimmedName = name.trim();
+        if (trimmedName.length < GUILD_NAME_MIN || trimmedName.length > GUILD_NAME_MAX) {
+            setError(`O nome da guilda deve ter entre ${GUILD_NAME_MIN} e ${GUILD_NAME_MAX} caracteres.`);
             return;
         }
 
-        if (inviteCode.trim().length < 3) {
-            setError("O código de convite deve ter pelo menos 3 caracteres.");
+        const trimmedInviteCode = inviteCode.trim();
+        if (
+            trimmedInviteCode.length < GUILD_INVITE_CODE_MIN ||
+            trimmedInviteCode.length > GUILD_INVITE_CODE_MAX
+        ) {
+            setError(
+                `O código de convite deve ter entre ${GUILD_INVITE_CODE_MIN} e ${GUILD_INVITE_CODE_MAX} caracteres.`
+            );
             return;
         }
 
         setIsLoading(true);
         try {
             const res = await updateGuildSettings(guild.id, {
-                name: name.trim(),
-                inviteCode: inviteCode.trim(),
+                name: trimmedName,
+                inviteCode: trimmedInviteCode,
                 description: description.trim(),
                 questMode,
                 mainQuestNominations: mainNominations,
-                sideQuestNominations: questMode === "MAIN_AND_SIDE" ? sideNominations : 0,
+                ...(questMode === "MAIN_AND_SIDE"
+                    ? { sideQuestNominations: sideNominations }
+                    : {}),
             });
 
             if (res.success) {
@@ -127,7 +183,10 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
 
                 <form onSubmit={handleSubmit} className="space-y-4 mt-2">
                     {error && (
-                        <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs font-bold text-red-400">
+                        <div
+                            role="alert"
+                            className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs font-bold text-red-400"
+                        >
                             {error}
                         </div>
                     )}
@@ -145,7 +204,7 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                             type="text"
                             value={name}
                             onChange={(e) => handleNameChange(e.target.value)}
-                            maxLength={35}
+                            maxLength={GUILD_NAME_MAX}
                             disabled={isLoading}
                             className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-sm font-bold text-white placeholder-zinc-500 focus:border-theme-primary focus:outline-none focus:ring-1 focus:ring-theme-primary transition-all shadow-inner"
                             placeholder="Ex: Guilda dos Fundadores"
@@ -153,9 +212,9 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                         />
                     </div>
 
-                    {/* Reactive Invite Code */}
+                    {/* Invite Code */}
                     <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                             <label
                                 htmlFor="guild-settings-invite-code"
                                 className="text-xs font-black uppercase tracking-wider text-zinc-300 flex items-center gap-1.5"
@@ -163,16 +222,22 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                                 <Link2 className="h-3.5 w-3.5 text-amber-400" />
                                 Código de Convite *
                             </label>
-                            <span className="text-xs text-zinc-400 font-mono">
-                                Reativo ao nome
-                            </span>
+                            <button
+                                type="button"
+                                onClick={handleDeriveInviteCode}
+                                disabled={isLoading || !derivedInviteCode || derivedInviteCode === inviteCode}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                                <Wand2 className="h-3.5 w-3.5" />
+                                Derivar do nome
+                            </button>
                         </div>
                         <input
                             id="guild-settings-invite-code"
                             type="text"
                             value={inviteCode}
                             onChange={(e) => handleInviteCodeChange(e.target.value)}
-                            maxLength={20}
+                            maxLength={GUILD_INVITE_CODE_MAX}
                             disabled={isLoading}
                             className="w-full rounded-xl border border-amber-500/40 bg-amber-950/20 px-3.5 py-2.5 font-mono text-sm font-black uppercase tracking-wider text-amber-400 placeholder-zinc-500 focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400 transition-all shadow-inner"
                             placeholder="Ex: FUNDADORES"
@@ -181,6 +246,22 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                         <p className="text-xs text-zinc-400 font-mono pt-0.5">
                             Link de convite: <span className="text-zinc-200 font-bold">/invite/{inviteCode || "CODIGO"}</span>
                         </p>
+                        {isInviteCodeChanged && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2">
+                                <p className="text-xs font-medium text-amber-300">
+                                    Alterar o código invalida links de convite compartilhados anteriormente.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={handleRestoreInviteCode}
+                                    disabled={isLoading}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-zinc-900/80 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 transition-all disabled:opacity-40"
+                                >
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                    Restaurar atual
+                                </button>
+                            </div>
+                        )}
                     </div>
 
                     {/* Description */}
@@ -196,7 +277,7 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                             value={description}
                             onChange={(e) => setDescription(e.target.value)}
                             rows={2}
-                            maxLength={200}
+                            maxLength={GUILD_DESCRIPTION_MAX}
                             disabled={isLoading}
                             className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2 text-xs text-zinc-200 placeholder-zinc-500 focus:border-theme-primary focus:outline-none focus:ring-1 focus:ring-theme-primary transition-all resize-none"
                             placeholder="Lema ou descrição do esquadrão..."
@@ -284,8 +365,8 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                                 id="guild-settings-main-nominations"
                                 aria-label="Indicações por Membro (Main Quest)"
                                 type="range"
-                                min={1}
-                                max={6}
+                                min={GUILD_NOMINATIONS_MIN}
+                                max={GUILD_NOMINATIONS_MAX}
                                 step={1}
                                 value={mainNominations}
                                 onChange={(e) => setMainNominations(Number(e.target.value))}
@@ -310,8 +391,8 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                                     id="guild-settings-side-nominations"
                                     aria-label="Indicações por Membro (Side Quest)"
                                     type="range"
-                                    min={1}
-                                    max={6}
+                                    min={GUILD_NOMINATIONS_MIN}
+                                    max={GUILD_NOMINATIONS_MAX}
                                     step={1}
                                     value={sideNominations}
                                     onChange={(e) => setSideNominations(Number(e.target.value))}
@@ -332,7 +413,7 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                         </button>
                         <button
                             type="submit"
-                            disabled={isLoading}
+                            disabled={isLoading || isDeleting}
                             className="flex items-center gap-2 rounded-xl border border-theme-primary bg-theme-primary px-5 py-2.5 text-xs font-black uppercase tracking-wider text-white shadow-[0_0_15px_var(--theme-glow)] hover:brightness-110 active:scale-95 transition-all disabled:opacity-50"
                         >
                             {isLoading ? (
@@ -349,6 +430,83 @@ export function GuildSettingsModal({ guild, isOpen, onClose }: GuildSettingsModa
                         </button>
                     </div>
                 </form>
+
+                {guild.isOwner && (
+                    <div className="mt-4 rounded-2xl border border-rose-500/40 bg-rose-950/20 p-4 space-y-3">
+                        <div className="flex items-center gap-2">
+                            <Trash2 className="h-4 w-4 text-rose-400" />
+                            <h3 className="text-xs font-black uppercase tracking-wider text-rose-300">
+                                Zona de Perigo — Excluir Guilda
+                            </h3>
+                        </div>
+
+                        {guild.isProtectedFounderGuild ? (
+                            <p className="text-xs text-zinc-300 leading-relaxed">
+                                A Guilda dos Fundadores é protegida e não pode ser excluída.
+                            </p>
+                        ) : guild.memberCount > 1 ? (
+                            <p className="text-xs text-zinc-300 leading-relaxed">
+                                Só é possível excluir a guilda quando você for o único membro. Remova os demais membros ou transfira a posse no Quartel de Membros antes.
+                            </p>
+                        ) : (
+                            <div className="space-y-3">
+                                <p className="text-xs text-zinc-300 leading-relaxed">
+                                    Esta ação é irreversível e apagará a guilda, histórico de potes e vínculos associados. Digite <strong className="text-white">{guild.name}</strong> para confirmar.
+                                </p>
+
+                                {deleteError && (
+                                    <div
+                                        role="alert"
+                                        className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs font-bold text-rose-300"
+                                    >
+                                        {deleteError}
+                                    </div>
+                                )}
+
+                                <div className="space-y-1.5">
+                                    <label
+                                        htmlFor="guild-delete-confirm-name"
+                                        className="block text-xs font-bold uppercase tracking-wider text-rose-200"
+                                    >
+                                        Confirmar nome da guilda
+                                    </label>
+                                    <input
+                                        id="guild-delete-confirm-name"
+                                        type="text"
+                                        value={deleteConfirmName}
+                                        onChange={(e) => setDeleteConfirmName(e.target.value)}
+                                        disabled={isDeleting || isLoading}
+                                        placeholder={guild.name}
+                                        className="w-full rounded-xl border border-rose-500/40 bg-zinc-950/90 px-3.5 py-2 text-sm font-bold text-white placeholder-zinc-500 focus:border-rose-400 focus:outline-none focus:ring-1 focus:ring-rose-400 transition-all"
+                                    />
+                                </div>
+
+                                <button
+                                    type="button"
+                                    disabled={
+                                        isDeleting ||
+                                        isLoading ||
+                                        deleteConfirmName.trim() !== guild.name.trim()
+                                    }
+                                    onClick={handleDeleteGuild}
+                                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/70 bg-rose-600/25 px-4 py-2.5 text-xs font-black uppercase tracking-wider text-rose-200 hover:bg-rose-600 hover:text-white transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                    {isDeleting ? (
+                                        <>
+                                            <Loader2 className="h-4 w-4 animate-spin" />
+                                            Excluindo Guilda...
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Trash2 className="h-4 w-4" />
+                                            Excluir Guilda Permanentemente
+                                        </>
+                                    )}
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                )}
             </DialogContent>
         </Dialog>
     );

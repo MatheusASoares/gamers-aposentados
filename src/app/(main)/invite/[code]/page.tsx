@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { auth } from "@/auth";
 import { getGuildByInviteCode } from "@/app/lib/guild-actions";
 import { AcceptInviteButton } from "@/components/guild/AcceptInviteButton";
@@ -5,7 +6,7 @@ import { Shield, Users, Dices, Crown, ArrowLeft, Swords, Gamepad2, ShieldCheck, 
 import Link from "next/link";
 import Image from "next/image";
 import { Metadata } from "next";
-import { GUILD_REWARDS_CATALOG } from "@/lib/constants/guild-rewards";
+import { resolveGuildCosmetic } from "@/lib/constants/guild-rewards";
 import { BannerFxOverlay } from "@/components/profile/banner-fx-overlay";
 import { cn } from "@/lib/utils";
 
@@ -15,9 +16,13 @@ interface InvitePageProps {
     }>;
 }
 
+const getCachedGuildByInviteCode = cache(async (normalizedCode: string) => {
+    return getGuildByInviteCode(normalizedCode);
+});
+
 export async function generateMetadata({ params }: InvitePageProps): Promise<Metadata> {
     const { code } = await params;
-    const guild = await getGuildByInviteCode(code);
+    const guild = await getCachedGuildByInviteCode(code.trim().toUpperCase());
     return {
         title: guild ? `Convite para ${guild.name} | Gamers Aposentados` : "Convite de Guilda",
         description: guild?.description || "Você foi convidado para participar de uma guilda no Gamers Aposentados.",
@@ -26,14 +31,15 @@ export async function generateMetadata({ params }: InvitePageProps): Promise<Met
 
 export default async function InvitePage({ params }: InvitePageProps) {
     const { code } = await params;
-    const session = await auth();
+    const [session, guild] = await Promise.all([
+        auth(),
+        getCachedGuildByInviteCode(code.trim().toUpperCase()),
+    ]);
     const isLoggedIn = !!session?.user?.id;
-
-    const guild = await getGuildByInviteCode(code);
 
     if (!guild) {
         return (
-            <div className="flex min-h-[70vh] flex-col items-center justify-center p-6 text-center select-none">
+            <div className="flex min-h-[70vh] flex-col items-center justify-center p-6 text-center">
                 <div className="flex h-20 w-20 items-center justify-center rounded-3xl border border-red-500/40 bg-red-500/10 text-red-400 mb-6">
                     <Shield className="h-10 w-10" />
                 </div>
@@ -54,13 +60,17 @@ export default async function InvitePage({ params }: InvitePageProps) {
         );
     }
 
-    const bannerItem = guild.equippedBanner
-        ? GUILD_REWARDS_CATALOG.find((r) => r.type === "BANNER" && (r.name === guild.equippedBanner || r.assetUrl === guild.equippedBanner))
-        : null;
+    const bannerItem = resolveGuildCosmetic("BANNER", guild.equippedBanner, {
+        guildLevel: guild.level,
+    });
 
-    const emblemItem = guild.equippedEmblem
-        ? GUILD_REWARDS_CATALOG.find((r) => r.type === "EMBLEM" && (r.name === guild.equippedEmblem || r.id === guild.equippedEmblem))
-        : null;
+    const emblemItem = resolveGuildCosmetic("EMBLEM", guild.equippedEmblem, {
+        guildLevel: guild.level,
+    });
+
+    const titleItem = resolveGuildCosmetic("TITLE", guild.equippedTitle, {
+        guildLevel: guild.level,
+    });
 
     const renderEmblemIcon = (iconName?: string) => {
         switch (iconName) {
@@ -84,7 +94,7 @@ export default async function InvitePage({ params }: InvitePageProps) {
     };
 
     return (
-        <div className="flex min-h-[75vh] flex-col items-center justify-center p-4 sm:p-6 select-none">
+        <div className="flex min-h-[75vh] flex-col items-center justify-center p-4 sm:p-6">
             <div className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-white/10 bg-zinc-950/90 p-6 sm:p-8 backdrop-blur-2xl shadow-[0_0_50px_rgba(189,13,242,0.2)] text-center space-y-6">
                 {/* Equipped Banner Background */}
                 {bannerItem?.assetUrl && (
@@ -106,15 +116,42 @@ export default async function InvitePage({ params }: InvitePageProps) {
                 <div className="pointer-events-none absolute -bottom-20 -right-20 h-48 w-48 rounded-full bg-amber-500/10 blur-3xl" />
 
                 {/* Crest */}
-                <div className={cn(
-                    "relative z-10 mx-auto flex h-24 w-24 items-center justify-center rounded-3xl border-2 bg-gradient-to-br from-zinc-900 via-zinc-950 to-black text-[#bd0df2] shadow-xl",
-                    emblemItem?.cssClass || "border-[#bd0df2]/60 text-[#bd0df2] shadow-[0_0_25px_rgba(189,13,242,0.4)]"
-                )}>
-                    {renderEmblemIcon(emblemItem?.icon)}
-                    <div className="absolute -bottom-2 flex items-center gap-1 rounded-full border border-amber-400/50 bg-zinc-950 px-2.5 py-0.5 text-xs font-black text-amber-400 shadow-md">
-                        <Crown className="h-3.5 w-3.5" /> Nv {guild.level}
+                {emblemItem?.assetUrl ? (
+                    <div className="relative z-10 mx-auto flex h-24 w-24 sm:h-28 sm:w-28 items-center justify-center">
+                        <div
+                            className={cn(
+                                "pointer-events-none absolute inset-0 rounded-full blur-2xl animate-pulse",
+                                emblemItem.id === "guild-emblem-5" ? "bg-cyan-500/35" : "bg-amber-500/30"
+                            )}
+                        />
+                        <Image
+                            src={emblemItem.assetUrl}
+                            alt={emblemItem.name}
+                            fill
+                            unoptimized
+                            sizes="112px"
+                            className={cn(
+                                "object-contain drop-shadow-[0_8px_16px_rgba(0,0,0,0.95)]",
+                                emblemItem.id === "guild-emblem-5"
+                                    ? "drop-shadow-[0_0_20px_rgba(6,182,212,0.6)]"
+                                    : "drop-shadow-[0_0_16px_rgba(245,158,11,0.5)]"
+                            )}
+                        />
+                        <div className="absolute -bottom-2 flex items-center gap-1 rounded-full border border-amber-400/80 bg-zinc-950/95 px-2.5 py-0.5 text-xs font-black text-amber-400 shadow-xl z-10 backdrop-blur-md">
+                            <Crown className="h-3.5 w-3.5" /> Nv {guild.level}
+                        </div>
                     </div>
-                </div>
+                ) : (
+                    <div className={cn(
+                        "relative z-10 mx-auto flex h-24 w-24 items-center justify-center rounded-3xl border-2 bg-gradient-to-br from-zinc-900 via-zinc-950 to-black text-[#bd0df2] shadow-xl",
+                        emblemItem?.cssClass || "border-[#bd0df2]/60 text-[#bd0df2] shadow-[0_0_25px_rgba(189,13,242,0.4)]"
+                    )}>
+                        {renderEmblemIcon(emblemItem?.icon)}
+                        <div className="absolute -bottom-2 flex items-center gap-1 rounded-full border border-amber-400/50 bg-zinc-950 px-2.5 py-0.5 text-xs font-black text-amber-400 shadow-md">
+                            <Crown className="h-3.5 w-3.5" /> Nv {guild.level}
+                        </div>
+                    </div>
+                )}
 
                 {/* Title and details */}
                 <div className="relative z-10 space-y-2">
@@ -125,9 +162,16 @@ export default async function InvitePage({ params }: InvitePageProps) {
                         {guild.name}
                     </h1>
                     {guild.equippedTitle && (
-                        <p className="text-xs font-black uppercase tracking-wider text-amber-400">
-                            📜 {guild.equippedTitle}
-                        </p>
+                        <div className="pt-0.5 flex justify-center">
+                            <span
+                                className={cn(
+                                    "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-black uppercase tracking-wider shadow-md backdrop-blur-md",
+                                    titleItem?.cssClass || "border-amber-400/40 bg-amber-950/30 text-amber-400"
+                                )}
+                            >
+                                <span>📜 {guild.equippedTitle}</span>
+                            </span>
+                        </div>
                     )}
                     {guild.description && (
                         <p className="text-xs sm:text-sm text-zinc-300 pt-1 leading-relaxed max-w-sm mx-auto">

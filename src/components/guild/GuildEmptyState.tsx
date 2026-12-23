@@ -21,7 +21,7 @@ export function GuildEmptyState({
     const [isJoinOpen, setIsJoinOpen] = useState(false);
 
     return (
-        <div className="flex min-h-[70vh] flex-col items-center justify-center p-6 text-center select-none">
+        <div className="flex min-h-[70vh] flex-col items-center justify-center p-6 text-center">
             <div className="relative flex h-24 w-24 items-center justify-center rounded-3xl border border-[#bd0df2]/50 bg-[#bd0df2]/15 text-[#bd0df2] shadow-[0_0_40px_rgba(189,13,242,0.4)] mb-6 animate-pulse">
                 <Shield className="h-12 w-12" />
                 <div className="absolute -top-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full bg-[#bd0df2] text-white shadow-lg">

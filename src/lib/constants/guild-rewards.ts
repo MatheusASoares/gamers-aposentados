@@ -451,10 +451,60 @@ export const GUILD_REWARDS_CATALOG: GuildRewardItem[] = [
   },
 ];
 
+export interface ResolveGuildCosmeticOptions {
+  guildLevel?: number;
+  fallbackToUnlocked?: boolean;
+}
+
 export function isGuildRewardUnlocked(itemLevel: number, guildLevel: number): boolean {
   return guildLevel >= itemLevel;
 }
 
 export function getUnlockedGuildRewards(guildLevel: number): GuildRewardItem[] {
   return GUILD_REWARDS_CATALOG.filter((item) => isGuildRewardUnlocked(item.level, guildLevel));
+}
+
+/**
+ * Resolve um cosmético de guilda no catálogo por correspondência exata
+ * (nome case-insensitive, id ou assetUrl). Quando `guildLevel` é informado,
+ * aplica a trava de desbloqueio e suporta fallback para o primeiro item liberado.
+ */
+export function resolveGuildCosmetic(
+  type: GuildRewardType,
+  equippedValue: string | null | undefined,
+  options?: ResolveGuildCosmeticOptions
+): GuildRewardItem | null {
+  const safeLevel =
+    options?.guildLevel !== undefined
+      ? Number.isFinite(options.guildLevel)
+        ? Math.max(1, Math.floor(options.guildLevel))
+        : 1
+      : null;
+  const trimmed = typeof equippedValue === "string" ? equippedValue.trim() : "";
+
+  if (trimmed) {
+    const normalized = trimmed.toLowerCase();
+    const match = GUILD_REWARDS_CATALOG.find(
+      (r) =>
+        r.type === type &&
+        (r.name.toLowerCase() === normalized ||
+          r.id === trimmed ||
+          (Boolean(r.assetUrl) && r.assetUrl === trimmed))
+    );
+    if (!match) return null;
+    if (safeLevel !== null) {
+      return isGuildRewardUnlocked(match.level, safeLevel) ? match : null;
+    }
+    return match;
+  }
+
+  if (options?.fallbackToUnlocked && safeLevel !== null) {
+    return (
+      GUILD_REWARDS_CATALOG.find(
+        (r) => r.type === type && isGuildRewardUnlocked(r.level, safeLevel)
+      ) ?? null
+    );
+  }
+
+  return null;
 }
