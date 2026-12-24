@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { Radio, Shield, Gamepad2, ChevronRight } from "lucide-react";
-import type { GuildRadarDTO } from "@/app/lib/guild-actions";
+import type { GuildRadarDTO } from "@/lib/guild-radar-auth";
 
 interface GuildRadarWidgetProps {
     guilds: GuildRadarDTO[];

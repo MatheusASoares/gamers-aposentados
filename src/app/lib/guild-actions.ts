@@ -51,8 +51,6 @@ import {
 } from "@/lib/guild-concurrency";
 import { computeGuildLevelAfterActiveToggle } from "@/lib/guild-gamification-utils";
 
-export type { GuildRadarDTO, PublicGuildInviteDTO };
-
 export interface GuildSummaryDTO {
     id: string;
     name: string;
