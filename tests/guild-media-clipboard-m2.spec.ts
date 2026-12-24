@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
     DEFAULT_MASCOT_BASE_PATH,
+    pickRandomMascotPhrase,
     resolveMascotMediaSources,
     shouldEnableMascotParallax,
     copyTextSafely,
@@ -138,6 +139,22 @@ test.describe("M2 — Vídeo/motion do mascote, clipboard seguro e select-none",
         expect(wardrobeMascotMatch, "GuildMascotCompanion no armário não encontrado").not.toBeNull();
         expect(wardrobeMascotMatch?.[0]).toContain("animated={true}");
         expect(wardrobeMascotMatch?.[0]).not.toContain("animated={false}");
+    });
+
+    test("pickRandomMascotPhrase sorteia aleatoriamente sem repetir a frase anterior", () => {
+        expect(pickRandomMascotPhrase([])).toBeNull();
+        expect(pickRandomMascotPhrase(["Única"])).toBe("Única");
+
+        const phrases = ["A", "B", "C"];
+        expect(pickRandomMascotPhrase(phrases, null, () => 0)).toBe("A");
+        expect(pickRandomMascotPhrase(phrases, null, () => 0.99)).toBe("C");
+        // Excluindo "A", pool vira ["B", "C"]
+        expect(pickRandomMascotPhrase(phrases, "A", () => 0)).toBe("B");
+        expect(pickRandomMascotPhrase(phrases, "A", () => 0.9)).toBe("C");
+
+        const content = readRepoFile("src/components/guild/GuildMascotCompanion.tsx");
+        expect(content).toContain("pickRandomMascotPhrase(phrases, lastPhraseRef.current)");
+        expect(content).not.toContain("phraseIndex % phrases.length");
     });
 
     test("GuildHeader usa copyTextSafely, faz cleanup do timer e exibe erro inline acessível", () => {

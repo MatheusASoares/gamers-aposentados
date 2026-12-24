@@ -45,3 +45,20 @@ export async function copyTextSafely(
         return { ok: false };
     }
 }
+
+export function pickRandomMascotPhrase(
+    phrases: readonly string[],
+    lastPhrase?: string | null,
+    randomFn: () => number = Math.random
+): string | null {
+    if (phrases.length === 0) return null;
+    if (phrases.length === 1) return phrases[0];
+
+    const candidates = lastPhrase
+        ? phrases.filter((phrase) => phrase !== lastPhrase)
+        : phrases;
+    const pool = candidates.length > 0 ? candidates : phrases;
+    const raw = randomFn();
+    const clamped = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), 0.999999) : 0;
+    return pool[Math.floor(clamped * pool.length)];
+}

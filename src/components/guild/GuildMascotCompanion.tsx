@@ -6,6 +6,7 @@ import { Sparkles, Zap, Leaf, Beer, Flame, Crown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { GuildRewardItem, MascotThemeConfig } from "@/lib/constants/guild-rewards";
 import {
+  pickRandomMascotPhrase,
   resolveMascotMediaSources,
   shouldEnableMascotParallax,
 } from "@/lib/guild-client-ux";
@@ -87,12 +88,12 @@ export function GuildMascotCompanion({
   animated = true,
 }: GuildMascotCompanionProps) {
   const [speechBubble, setSpeechBubble] = useState<string | null>(null);
-  const [phraseIndex, setPhraseIndex] = useState(0);
   const [imageErrorMascotId, setImageErrorMascotId] = useState<string | null>(null);
   const [videoErrorMascotId, setVideoErrorMascotId] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const parallaxRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const lastPhraseRef = useRef<string | null>(null);
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -287,9 +288,9 @@ export function GuildMascotCompanion({
 
     playMascotSound();
 
-    // Pick next speech phrase
-    const nextPhrase = phrases[phraseIndex % phrases.length];
-    setPhraseIndex((prev) => prev + 1);
+    // Pick next random speech phrase without repeating the previous one
+    const nextPhrase = pickRandomMascotPhrase(phrases, lastPhraseRef.current);
+    lastPhraseRef.current = nextPhrase;
     setSpeechBubble(nextPhrase);
 
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
