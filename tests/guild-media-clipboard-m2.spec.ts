@@ -112,21 +112,32 @@ test.describe("M2 — Vídeo/motion do mascote, clipboard seguro e select-none",
         expect(await copyTextSafely("test", undefined)).toEqual({ ok: false });
     });
 
-    test("GuildMascotCompanion remove src conflitante do <video>, trata erro em <source> e respeita pointer/reduced-motion", () => {
+    test("GuildMascotCompanion renderiza vídeo .webm vivo com autoplay/poster e respeita parallax pointer/reduced-motion", () => {
         const content = readRepoFile("src/components/guild/GuildMascotCompanion.tsx");
+        const wardrobe = readRepoFile("src/components/guild/GuildRewardsCustomizationModule.tsx");
 
-        const videoTagMatch = content.match(/<video[\s\S]*?>/);
+        const videoTagMatch = content.match(/<video[\s\S]*?\/>/);
         expect(videoTagMatch, "Tag <video> não encontrada").not.toBeNull();
-        expect(videoTagMatch?.[0]).not.toMatch(/\bsrc\s*=/);
-
-        expect(content).toContain('<source src={videoWebmSrc} type="video/webm" />');
-        expect(content).toMatch(/<source[\s\S]*?src=\{videoMp4Src\}[\s\S]*?type="video\/mp4"[\s\S]*?onError=\{\(\) => setVideoErrorMascotId\(mascot\.id\)\}/);
+        expect(videoTagMatch?.[0]).toContain("src={mediaSources.videoWebmSrc}");
+        expect(videoTagMatch?.[0]).toContain("poster={mediaSources.imagePngSrc}");
+        expect(videoTagMatch?.[0]).toContain("autoPlay");
+        expect(videoTagMatch?.[0]).toContain("loop");
+        expect(videoTagMatch?.[0]).toContain("muted");
+        expect(videoTagMatch?.[0]).toContain("playsInline");
+        expect(videoTagMatch?.[0]).toContain("onError={() => setVideoErrorMascotId(mascot.id)}");
+        expect(content).not.toContain("<source");
+        expect(content).toContain("videoRef");
+        expect(content).toContain("video.play()");
         expect(content).toContain('"(pointer: fine)"');
         expect(content).toContain('"(prefers-reduced-motion: reduce)"');
-        expect(content).toContain("motion-reduce:animate-none");
         expect(content).toContain("shouldEnableMascotParallax");
         // Decisão 3A: preserva select-none apenas no widget clicável do mascote
         expect(content).toContain("relative flex flex-col items-center select-none");
+
+        const wardrobeMascotMatch = wardrobe.match(/<GuildMascotCompanion[\s\S]*?\/>/);
+        expect(wardrobeMascotMatch, "GuildMascotCompanion no armário não encontrado").not.toBeNull();
+        expect(wardrobeMascotMatch?.[0]).toContain("animated={true}");
+        expect(wardrobeMascotMatch?.[0]).not.toContain("animated={false}");
     });
 
     test("GuildHeader usa copyTextSafely, faz cleanup do timer e exibe erro inline acessível", () => {

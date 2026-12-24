@@ -404,7 +404,7 @@ export function GuildRewardsCustomizationModule({
                       mascot={item}
                       size="md"
                       interactive={false}
-                      animated={false}
+                      animated={true}
                     />
                   </div>
 

@@ -92,6 +92,7 @@ export function GuildMascotCompanion({
   const [videoErrorMascotId, setVideoErrorMascotId] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const parallaxRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -106,7 +107,6 @@ export function GuildMascotCompanion({
     reducedMotionStore.getSnapshot,
     reducedMotionStore.getServerSnapshot
   );
-  const effectiveAnimated = animated && !prefersReducedMotion;
   const enableParallax = shouldEnableMascotParallax({
     interactive,
     hasFinePointer,
@@ -115,6 +115,8 @@ export function GuildMascotCompanion({
 
   const hasImageError = Boolean(mascot?.id && imageErrorMascotId === mascot.id);
   const hasVideoError = Boolean(mascot?.id && videoErrorMascotId === mascot.id);
+  const mediaSources = mascot?.assetUrl ? resolveMascotMediaSources(mascot.assetUrl) : null;
+  const shouldPlayVideo = Boolean(animated && !hasVideoError && mediaSources);
 
   const defaultTheme: MascotThemeConfig = {
     borderColor: "border-[#bd0df2]/70",
@@ -223,6 +225,20 @@ export function GuildMascotCompanion({
       }
     };
   }, []);
+
+  // Ensure autoplay starts cleanly after React hydration or mascot switching
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!shouldPlayVideo || !video) return;
+    video.defaultMuted = true;
+    video.muted = true;
+    const playPromise = video.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch(() => {
+        // Ignore browser autoplay policy rejections without breaking playback
+      });
+    }
+  }, [shouldPlayVideo, mascot?.id, mediaSources?.videoWebmSrc]);
 
   // Parallax Mouse 3D Tilt (fine pointers without reduced-motion preference)
   useEffect(() => {
@@ -368,7 +384,7 @@ export function GuildMascotCompanion({
         <div
           className={cn(
             "relative flex items-center justify-center",
-            effectiveAnimated ? "animate-mascot-idle motion-reduce:animate-none" : ""
+            animated ? "animate-mascot-idle" : ""
           )}
         >
           {/* Ambient Glow Aura */}
@@ -376,7 +392,7 @@ export function GuildMascotCompanion({
             style={{ backgroundColor: theme.glowColor }}
             className={cn(
               "pointer-events-none absolute inset-0 -z-10 rounded-full opacity-35 blur-xl",
-              effectiveAnimated ? "animate-pulse motion-reduce:animate-none" : ""
+              animated ? "animate-pulse" : ""
             )}
           />
 
@@ -396,47 +412,35 @@ export function GuildMascotCompanion({
               dimensions
             )}
           >
-            {/* Animated Mascot (Transparent WebM/MP4 Video or Static PNG) */}
-            {!hasImageError ? (
-              (() => {
-                const { baseAssetPath, videoWebmSrc, videoMp4Src, imagePngSrc } =
-                  resolveMascotMediaSources(mascot.assetUrl);
-
-                if (effectiveAnimated && !hasVideoError) {
-                  return (
-                    <video
-                      key={`mascot-video-${mascot.id}-${baseAssetPath}`}
-                      autoPlay
-                      loop
-                      muted
-                      playsInline
-                      onError={() => setVideoErrorMascotId(mascot.id)}
-                      className="h-full w-full object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.9)] filter transition-all duration-300 group-hover:drop-shadow-[0_0_25px_var(--theme-primary)]"
-                    >
-                      <source src={videoWebmSrc} type="video/webm" />
-                      <source
-                        src={videoMp4Src}
-                        type="video/mp4"
-                        onError={() => setVideoErrorMascotId(mascot.id)}
-                      />
-                    </video>
-                  );
-                }
-
-                return (
-                  <Image
-                    key={`mascot-img-${mascot.id}-${imagePngSrc}`}
-                    src={imagePngSrc}
-                    alt={mascot.name}
-                    fill
-                    priority
-                    unoptimized
-                    onError={() => setImageErrorMascotId(mascot.id)}
-                    sizes="320px"
-                    className="object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.9)] filter transition-all duration-300 group-hover:drop-shadow-[0_0_22px_var(--theme-primary)]"
-                  />
-                );
-              })()
+            {/* Animated Mascot (Transparent WebM Video or Static PNG) */}
+            {!hasImageError && mediaSources ? (
+              shouldPlayVideo ? (
+                <video
+                  ref={videoRef}
+                  key={`mascot-video-${mascot.id}-${mediaSources.videoWebmSrc}`}
+                  src={mediaSources.videoWebmSrc}
+                  poster={mediaSources.imagePngSrc}
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  preload="auto"
+                  onError={() => setVideoErrorMascotId(mascot.id)}
+                  className="h-full w-full object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.9)] filter transition-all duration-300 group-hover:drop-shadow-[0_0_25px_var(--theme-primary)]"
+                />
+              ) : (
+                <Image
+                  key={`mascot-img-${mascot.id}-${mediaSources.imagePngSrc}`}
+                  src={mediaSources.imagePngSrc}
+                  alt={mascot.name}
+                  fill
+                  priority
+                  unoptimized
+                  onError={() => setImageErrorMascotId(mascot.id)}
+                  sizes="320px"
+                  className="object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.9)] filter transition-all duration-300 group-hover:drop-shadow-[0_0_22px_var(--theme-primary)]"
+                />
+              )
             ) : (
               <div className="flex h-full w-full items-center justify-center rounded-2xl border border-theme bg-theme-card p-3 text-theme-primary shadow-[0_0_20px_var(--theme-glow)]">
                 <Sparkles className="h-10 w-10 animate-pulse motion-reduce:animate-none text-theme-primary" />
@@ -453,7 +457,7 @@ export function GuildMascotCompanion({
           className={cn(
             "mx-auto rounded-full blur-sm pointer-events-none transition-all duration-300 opacity-70",
             size === "sm" ? "h-2 w-14 mt-1" : size === "md" ? "h-2.5 w-24 mt-1.5" : size === "lg" ? "h-3 w-32 mt-2" : "h-3.5 w-40 mt-2.5",
-            effectiveAnimated ? "animate-mascot-shadow motion-reduce:animate-none" : ""
+            animated ? "animate-mascot-shadow" : ""
           )}
         />
       </div>
