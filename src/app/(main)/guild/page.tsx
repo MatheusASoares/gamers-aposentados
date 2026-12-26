@@ -44,13 +44,13 @@ export default async function GuildPage() {
     });
 
     return (
-        <div className="mx-auto flex w-full max-w-[1920px] flex-col gap-6 sm:gap-8 px-1 sm:px-6 py-4 sm:py-8 md:px-8 lg:px-12 pb-24">
+        <div className="mx-auto flex w-full max-w-[1920px] flex-col gap-6 sm:gap-8 px-1 sm:px-6 py-4 sm:py-8 md:px-8 lg:px-12 pb-[calc(6rem+env(safe-area-inset-bottom,0px))]">
             {/* Top Page Header (Dual-Paradigm: Lado a Lado no Mobile & Desktop) */}
             <div className="relative flex flex-row items-center justify-between gap-3 sm:gap-6">
                 <div className="space-y-0.5 sm:space-y-1.5 flex-1 min-w-0">
-                    <h2 className="text-2xl sm:text-4xl md:text-5xl font-black tracking-tight text-white uppercase drop-shadow-md truncate">
+                    <h1 className="text-2xl sm:text-4xl md:text-5xl font-black tracking-tight text-white uppercase drop-shadow-md leading-tight">
                         Sede da Guilda
-                    </h2>
+                    </h1>
                     <p className="max-w-2xl text-xs sm:text-base md:text-lg font-medium text-zinc-400 hidden sm:block">
                         Quartel-general do esquadrão, evolução coletiva de nível e armário de prestígio.
                     </p>

@@ -65,7 +65,7 @@ export function AppLogo({ theme, className, variant = "sidebar" }: AppLogoProps)
 
   if (variant === "compact") {
     return (
-      <Link href="/" className={cn("flex items-center gap-2 group shrink-0", className)} title="Gamers Aposentados - Início">
+      <Link href="/" className={cn("flex min-h-11 min-w-11 items-center justify-center sm:justify-start gap-2 group shrink-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary", className)} title="Gamers Aposentados - Início">
         <div className={cn("relative h-9 w-9 overflow-hidden rounded-xl border p-0.5 shadow-md shrink-0 transition-transform active:scale-95", currentConfig.border)}>
           <Image src={logo} alt="Gamers Aposentados" fill sizes="36px" className="object-cover rounded-lg" />
         </div>
@@ -81,14 +81,14 @@ export function AppLogo({ theme, className, variant = "sidebar" }: AppLogoProps)
     <Link
       href="/"
       className={cn(
-        "relative flex flex-col items-center justify-center px-6 pb-4 transition-all duration-500 hover:scale-105 group",
+        "relative flex flex-col items-center justify-center px-6 pb-4 transition-transform duration-500 hover:scale-105 group",
         className
       )}
     >
       {/* Dynamic Theme Ambient Glow */}
       <div
         className={cn(
-          "absolute -inset-1 z-0 animate-pulse rounded-[2.5rem] blur-2xl transition-all duration-500",
+          "absolute -inset-1 z-0 animate-pulse motion-reduce:animate-none rounded-[2.5rem] blur-2xl transition-colors duration-500",
           currentConfig.glow
         )}
       />

@@ -1645,6 +1645,19 @@ html:not([data-theme]) [data-radix-dropdown-menu-content],
     animation: spinSlow 8s linear infinite;
 }
 
+@media (prefers-reduced-motion: reduce) {
+    .animate-mascot-jump,
+    .animate-bounce-short,
+    .animate-float-up,
+    .animate-spin-slow,
+    .animate-scanline-sweep,
+    .animate-laser-sweep,
+    .animate-holo-sweep {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+
 @keyframes bloodMoonPulse {
     0% {
         opacity: 0.75;

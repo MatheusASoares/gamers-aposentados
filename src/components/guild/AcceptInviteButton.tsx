@@ -55,16 +55,16 @@ export function AcceptInviteButton({ inviteCode, isLoggedIn }: AcceptInviteButto
                 disabled={isLoading}
                 aria-busy={isLoading}
                 onClick={handleAccept}
-                className="w-full flex items-center justify-center gap-2 rounded-2xl border border-[#bd0df2] bg-[#bd0df2] px-6 py-3.5 text-sm font-black uppercase tracking-wider text-white shadow-[0_0_25px_rgba(189,13,242,0.4)] hover:bg-[#bd0df2]/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 active:scale-95 transition-all disabled:opacity-50"
+                className="w-full min-h-11 flex items-center justify-center gap-2 rounded-2xl border border-[#bd0df2] bg-[#bd0df2] px-6 py-3.5 text-sm font-black uppercase tracking-wider text-white shadow-[0_0_25px_rgba(189,13,242,0.4)] hover:bg-[#bd0df2]/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 active:scale-95 transition-[transform,background-color,box-shadow,opacity] disabled:opacity-50"
             >
                 {isLoading ? (
                     <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        Entrando no Esquadrão...
+                        <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+                        Entrando no Esquadrão…
                     </>
                 ) : isLoggedIn ? (
                     <>
-                        <Sparkles className="h-4 w-4" />
+                        <Sparkles aria-hidden="true" className="h-4 w-4" />
                         Aceitar Convite & Entrar na Guilda
                     </>
                 ) : (

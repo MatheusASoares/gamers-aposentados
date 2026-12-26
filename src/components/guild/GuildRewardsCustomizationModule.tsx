@@ -37,6 +37,7 @@ import {
 import { equipGuildCosmeticsAction } from "@/app/lib/guild-gamification-actions";
 import { BannerFxOverlay } from "@/components/profile/banner-fx-overlay";
 import { GuildMascotCompanion } from "./GuildMascotCompanion";
+import { GuildStatusBanner } from "./GuildStatusBanner";
 import {
   Dialog,
   DialogContent,
@@ -61,6 +62,15 @@ type OptimisticCosmeticSlot = {
   guildId: string;
   baseValue: string | null;
   equippedValue: string;
+};
+
+const RARITY_LABELS_PT: Record<GuildRewardItem["rarity"], string> = {
+  COMMON: "Comum",
+  UNCOMMON: "Incomum",
+  RARE: "Raro",
+  EPIC: "Épico",
+  LEGENDARY: "Lendário",
+  MYTHIC: "Mítico",
 };
 
 export function GuildRewardsCustomizationModule({
@@ -90,6 +100,13 @@ export function GuildRewardsCustomizationModule({
   // Fullscreen inspect modal for banners
   const [inspectBanner, setInspectBanner] = useState<GuildRewardItem | null>(null);
 
+  // Polite status message scoped to guildId (timer cleared on next equip)
+  const [statusMessageState, setStatusMessageState] = useState<{
+    guildId: string;
+    message: string;
+  } | null>(null);
+  const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const [loadingName, setLoadingName] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -114,6 +131,8 @@ export function GuildRewardsCustomizationModule({
   const equippedTitleItem = resolveGuildCosmetic("TITLE", currentTitle);
   const actionError =
     actionErrorState?.guildId === guildId ? actionErrorState.message : null;
+  const statusMessage =
+    statusMessageState?.guildId === guildId ? statusMessageState.message : null;
 
   const emblemsList = GUILD_REWARDS_CATALOG.filter((i) => i.type === "EMBLEM");
   const bannersList = GUILD_REWARDS_CATALOG.filter((i) => i.type === "BANNER");
@@ -163,13 +182,13 @@ export function GuildRewardsCustomizationModule({
       case "UNCOMMON":
         return "border-emerald-500/40 bg-emerald-950/40 text-emerald-300";
       case "RARE":
-        return "border-cyan-500/40 bg-cyan-950/40 text-cyan-300";
+        return "border-sky-500/40 bg-sky-950/40 text-sky-300";
       case "EPIC":
-        return "border-[#bd0df2]/50 bg-[#bd0df2]/15 text-[#bd0df2]";
+        return "border-violet-500/50 bg-violet-950/40 text-violet-300";
       case "LEGENDARY":
         return "border-amber-400/60 bg-amber-950/40 text-amber-300 shadow-[0_0_15px_rgba(251,191,36,0.3)]";
       case "MYTHIC":
-        return "border-rose-400/80 bg-gradient-to-r from-rose-950/60 to-purple-950/60 text-rose-300 shadow-[0_0_20px_rgba(244,63,94,0.4)] animate-pulse";
+        return "border-rose-400/80 bg-gradient-to-r from-rose-950/70 to-rose-900/50 text-rose-200 shadow-[0_0_20px_rgba(244,63,94,0.35)] animate-pulse motion-reduce:animate-none";
     }
   };
 
@@ -253,6 +272,15 @@ export function GuildRewardsCustomizationModule({
               equippedValue: item.name,
             },
           }));
+          if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+          setStatusMessageState({
+            guildId,
+            message: `${item.name} equipado na sede.`,
+          });
+          statusTimerRef.current = setTimeout(() => {
+            setStatusMessageState(null);
+            statusTimerRef.current = null;
+          }, 3500);
           router.refresh();
         } else {
           setActionErrorState({
@@ -277,16 +305,16 @@ export function GuildRewardsCustomizationModule({
       data-testid="guild-rewards-wardrobe"
     >
       {/* Ambient background glows */}
-      <div className="pointer-events-none absolute -top-32 -left-32 h-96 w-96 rounded-full bg-[#bd0df2]/20 blur-[120px]" />
-      <div className="pointer-events-none absolute -bottom-32 -right-32 h-96 w-96 rounded-full bg-cyan-500/15 blur-[100px]" />
+      <div className="pointer-events-none absolute -top-32 -left-32 h-96 w-96 rounded-full bg-primary/20 blur-[120px]" />
+      <div className="pointer-events-none absolute -bottom-32 -right-32 h-96 w-96 rounded-full bg-secondary/15 blur-[100px]" />
 
       {/* Header Info com Pill Tabs (4 Categorias) */}
-      <div className="relative z-10 flex flex-col gap-5 border-b border-white/10 pb-6 mb-7 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3.5">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-amber-400/50 bg-amber-400/10 text-amber-400 shadow-[0_0_18px_rgba(245,158,11,0.25)]">
-            <Trophy className="h-6 w-6" />
+      <div className="relative z-10 flex flex-col gap-5 border-b border-white/10 pb-6 mb-7 xl:flex-row xl:items-center xl:justify-between">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-amber-400/50 bg-amber-400/10 text-amber-400 shadow-[0_0_18px_rgba(245,158,11,0.25)]">
+            <Trophy aria-hidden="true" className="h-6 w-6" />
           </div>
-          <div>
+          <div className="min-w-0">
             <h2 className="text-xl sm:text-2xl font-black uppercase tracking-wider text-white flex items-center gap-2">
               Armário de Recompensas
             </h2>
@@ -300,7 +328,7 @@ export function GuildRewardsCustomizationModule({
         <div
           role="tablist"
           aria-label="Categorias do Armário de Recompensas"
-          className="grid grid-cols-2 gap-1.5 w-full rounded-2xl border border-white/10 bg-zinc-900/90 p-1.5 backdrop-blur-md md:flex md:w-auto md:items-center md:rounded-full"
+          className="grid grid-cols-2 gap-1.5 w-full rounded-2xl border border-white/10 bg-zinc-900/90 p-1.5 backdrop-blur-md md:flex md:w-auto md:items-center md:rounded-full shrink-0"
         >
           {WARDROBE_TABS.map((tab, index) => {
             const TabIcon = tab.icon;
@@ -322,19 +350,28 @@ export function GuildRewardsCustomizationModule({
                 onClick={() => setActiveTab(tab.type)}
                 onKeyDown={(event) => handleTabKeyDown(event, index)}
                 className={cn(
-                  "flex items-center justify-center gap-2 rounded-xl md:rounded-full px-3 sm:px-4 md:px-5 py-2.5 md:py-2 text-xs font-black uppercase tracking-wider transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900",
+                  "no-theme flex min-h-11 md:min-h-9 items-center justify-center gap-2 rounded-xl md:rounded-full px-3 sm:px-4 md:px-5 py-2.5 md:py-2 text-xs font-black uppercase tracking-wider whitespace-nowrap shrink-0 transition-colors duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900",
                   isSelected
-                    ? "bg-[#bd0df2] text-white shadow-[0_0_15px_rgba(189,13,242,0.4)]"
+                    ? "bg-primary text-primary-foreground shadow-[0_0_15px_var(--theme-glow)]"
                     : "text-zinc-400 hover:text-white hover:bg-white/5"
                 )}
               >
-                <TabIcon className="h-4 w-4 shrink-0" />
-                <span>{tab.label} ({tab.count})</span>
+                <TabIcon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                <span className="tabular-nums">{tab.label} ({tab.count})</span>
               </button>
             );
           })}
         </div>
       </div>
+
+      {statusMessage && (
+        <GuildStatusBanner
+          message={statusMessage}
+          onDismiss={() => setStatusMessageState(null)}
+          dismissLabel="Fechar aviso de status"
+          className="relative z-10 mb-6"
+        />
+      )}
 
       {actionError && (
         <div
@@ -346,14 +383,14 @@ export function GuildRewardsCustomizationModule({
             type="button"
             onClick={() => setActionErrorState(null)}
             aria-label="Fechar aviso de erro"
-            className="shrink-0 rounded-lg p-1 text-rose-300 hover:bg-rose-500/20 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+            className="flex h-11 w-11 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg text-rose-300 hover:bg-rose-500/20 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
           >
-            <X className="h-3.5 w-3.5" />
+            <X aria-hidden="true" className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
-      {/* TAB 1: MASCOTES DA GUILDA (VIVOS & INTERATIVOS) */}
+      {/* TAB 1: MASCOTES DA GUILDA (PREVIEW ESTÁTICO NO ARMÁRIO; ANIMADO QUANDO EQUIPADO) */}
       {activeTab === "MASCOT" && (
         <div
           id="wardrobe-panel-mascot"
@@ -370,11 +407,11 @@ export function GuildRewardsCustomizationModule({
               <div
                 key={item.id}
                 className={cn(
-                  "relative flex flex-col justify-between overflow-hidden rounded-2xl border p-5 transition-all duration-300",
+                  "relative flex flex-col justify-between overflow-hidden rounded-2xl border p-5 transition-[border-color,background-color] duration-300",
                   !isUnlocked
                     ? "border-zinc-800/40 bg-zinc-900/20 opacity-60"
                     : isEquipped
-                    ? "border-[#bd0df2] bg-[#bd0df2]/15 shadow-[0_0_30px_rgba(189,13,242,0.3)] ring-1 ring-[#bd0df2]/60"
+                    ? "border-primary bg-primary/15 shadow-[0_0_30px_var(--theme-glow)] ring-1 ring-primary/60"
                     : "border-zinc-800/80 bg-zinc-900/50 hover:border-zinc-700 hover:bg-zinc-900/80"
                 )}
               >
@@ -383,46 +420,47 @@ export function GuildRewardsCustomizationModule({
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2">
                       <span className={cn("rounded-md border px-2.5 py-0.5 text-xs font-black uppercase tracking-wider", getRarityStyle(item.rarity))}>
-                        {item.rarity}
+                        {RARITY_LABELS_PT[item.rarity]}
                       </span>
                       {item.gameTag && (
-                        <span className="rounded-md border border-[#bd0df2]/40 bg-[#bd0df2]/20 px-2 py-0.5 text-xs font-bold text-[#bd0df2]">
-                          🎮 {item.gameTag}
+                        <span className="rounded-md border border-primary/40 bg-primary/15 px-2 py-0.5 text-xs font-bold text-primary">
+                          <span aria-hidden="true">🎮 </span>
+                          {item.gameTag}
                         </span>
                       )}
                     </div>
-                    <span className="text-xs font-mono font-bold text-zinc-300">
+                    <span className="text-xs font-mono font-bold text-zinc-300 tabular-nums">
                       Nv. {item.level}
                     </span>
                   </div>
 
                   {/* Clean Mascot Preview Stage */}
                   <div className="my-4 flex flex-col items-center justify-center rounded-xl border border-white/5 bg-zinc-950/70 py-6 px-4 shadow-inner relative">
-                    <div className="pointer-events-none absolute inset-0 rounded-xl bg-gradient-to-b from-transparent via-[#bd0df2]/5 to-transparent" />
+                    <div className="pointer-events-none absolute inset-0 rounded-xl bg-gradient-to-b from-transparent via-primary/5 to-transparent" />
                     <GuildMascotCompanion
                       key={`wardrobe-mascot-${item.id}`}
                       mascot={item}
                       size="md"
                       interactive={false}
-                      animated={true}
+                      animated={false}
                     />
                   </div>
 
-                  <h4 className="text-sm sm:text-base font-black text-white text-center mt-2 truncate">
+                  <h3 className="text-sm sm:text-base font-black text-white text-center mt-2 truncate">
                     {item.name}
-                  </h4>
+                  </h3>
                 </div>
 
                 {/* Actions */}
                 <div className="mt-5 pt-3 border-t border-white/5 flex items-center gap-2">
                   {!isUnlocked ? (
                     <div className="flex items-center justify-center gap-1.5 py-2.5 text-xs font-bold text-zinc-500 w-full">
-                      <Lock className="h-4 w-4" />
+                      <Lock aria-hidden="true" className="h-4 w-4" />
                       Bloqueado (Requer Nível {item.level})
                     </div>
                   ) : isEquipped ? (
-                    <div className="flex items-center justify-center gap-2 rounded-xl border border-[#bd0df2]/50 bg-[#bd0df2]/20 py-2.5 text-xs font-black uppercase tracking-wider text-[#bd0df2] shadow-[0_0_15px_rgba(189,13,242,0.3)] w-full">
-                      <Check className="h-4 w-4" />
+                    <div className="flex min-h-11 sm:min-h-10 items-center justify-center gap-2 rounded-xl border border-primary/50 bg-primary/20 py-2.5 text-xs font-black uppercase tracking-wider text-primary shadow-[0_0_15px_var(--theme-glow)] w-full">
+                      <Check aria-hidden="true" className="h-4 w-4" />
                       Equipado na Sede
                     </div>
                   ) : (
@@ -430,9 +468,9 @@ export function GuildRewardsCustomizationModule({
                       type="button"
                       disabled={!isLeader || isLoading}
                       onClick={() => handleDirectEquip(item)}
-                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#bd0df2] py-2.5 px-4 text-xs font-black uppercase tracking-wider text-white hover:bg-[#a60cd5] transition-all shadow-[0_0_15px_rgba(189,13,242,0.3)] disabled:opacity-50 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
+                      className="no-theme flex-1 flex min-h-11 sm:min-h-10 items-center justify-center gap-1.5 rounded-xl bg-primary py-2.5 px-4 text-xs font-black uppercase tracking-wider text-primary-foreground hover:brightness-110 transition-colors shadow-[0_0_15px_var(--theme-glow)] disabled:opacity-50 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
                     >
-                      {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : isLeader ? "Equipar Mascote" : "Apenas Líder"}
+                      {isLoading ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" /> : isLeader ? "Equipar Mascote" : "Apenas Líder"}
                     </button>
                   )}
                 </div>
@@ -459,11 +497,11 @@ export function GuildRewardsCustomizationModule({
               <div
                 key={item.id}
                 className={cn(
-                  "relative flex flex-col justify-between overflow-hidden rounded-2xl border p-4 sm:p-5 transition-all duration-300",
+                  "relative flex flex-col justify-between overflow-hidden rounded-2xl border p-4 sm:p-5 transition-[border-color,background-color] duration-300",
                   !isUnlocked
                     ? "border-zinc-800/40 bg-zinc-900/20 opacity-60"
                     : isEquipped
-                    ? "border-cyan-400 bg-cyan-950/20 shadow-[0_0_25px_rgba(6,182,212,0.25)] ring-1 ring-cyan-400/50"
+                    ? "border-primary bg-primary/15 shadow-[0_0_25px_var(--theme-glow)] ring-1 ring-primary/50"
                     : "border-zinc-800/80 bg-zinc-900/50 hover:border-zinc-700 hover:bg-zinc-900/80"
                 )}
               >
@@ -472,15 +510,15 @@ export function GuildRewardsCustomizationModule({
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2">
                       <span className={cn("rounded-md border px-2.5 py-0.5 text-xs font-black uppercase tracking-wider", getRarityStyle(item.rarity))}>
-                        {item.rarity}
+                        {RARITY_LABELS_PT[item.rarity]}
                       </span>
                       {item.gameTag && (
-                        <span className="rounded-md border border-cyan-500/30 bg-cyan-950/40 px-2 py-0.5 text-xs font-bold text-cyan-300">
+                        <span className="rounded-md border border-secondary/40 bg-secondary/15 px-2 py-0.5 text-xs font-bold text-secondary">
                           🎮 {item.gameTag}
                         </span>
                       )}
                     </div>
-                    <span className="text-xs font-mono font-bold text-zinc-300">
+                    <span className="text-xs font-mono font-bold text-zinc-300 tabular-nums">
                       Nv. {item.level}
                     </span>
                   </div>
@@ -511,10 +549,10 @@ export function GuildRewardsCustomizationModule({
                       type="button"
                       onClick={() => setInspectBanner(item)}
                       aria-label={`Visualizar banner ${item.name} em tela cheia (HD)`}
-                      className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-white/20 bg-black/70 px-3 py-1.5 text-xs font-bold text-white opacity-100 md:opacity-80 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 transition-all backdrop-blur-md hover:bg-black/90"
+                      className="no-theme absolute top-2 right-2 flex min-h-11 min-w-11 md:min-h-8 md:min-w-0 items-center justify-center gap-1 rounded-lg border border-white/20 bg-black/70 px-3 py-1.5 text-xs font-bold text-white opacity-100 md:opacity-80 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 transition-colors backdrop-blur-md hover:bg-black/90"
                       title="Visualizar em Tela Cheia"
                     >
-                      <Maximize2 className="h-3.5 w-3.5" />
+                      <Maximize2 aria-hidden="true" className="h-3.5 w-3.5" />
                       <span>HD</span>
                     </button>
 
@@ -534,7 +572,7 @@ export function GuildRewardsCustomizationModule({
                       Bloqueado (Requer Nível {item.level})
                     </div>
                   ) : isEquipped ? (
-                    <div className="flex items-center justify-center gap-2 rounded-xl border border-cyan-400/50 bg-cyan-950/40 py-2.5 text-xs font-black uppercase tracking-wider text-cyan-300 shadow-[0_0_15px_rgba(6,182,212,0.3)] w-full">
+                    <div className="flex items-center justify-center gap-2 rounded-xl border border-primary/50 bg-primary/20 py-2.5 text-xs font-black uppercase tracking-wider text-primary shadow-[0_0_15px_var(--theme-glow)] w-full">
                       <Check className="h-4 w-4" />
                       Equipado na Sede
                     </div>
@@ -543,7 +581,7 @@ export function GuildRewardsCustomizationModule({
                       type="button"
                       disabled={!isLeader || isLoading}
                       onClick={() => handleDirectEquip(item)}
-                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#bd0df2] py-2.5 px-4 text-xs font-black uppercase tracking-wider text-white hover:bg-[#a60cd5] transition-all shadow-[0_0_15px_rgba(189,13,242,0.3)] disabled:opacity-50 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
+                      className="no-theme flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-primary py-2.5 px-4 text-xs font-black uppercase tracking-wider text-primary-foreground hover:brightness-110 transition-colors shadow-[0_0_15px_var(--theme-glow)] disabled:opacity-50 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
                     >
                       {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : isLeader ? "Equipar na Sede" : "Apenas Líder"}
                     </button>
@@ -572,11 +610,11 @@ export function GuildRewardsCustomizationModule({
               <div
                 key={item.id}
                 className={cn(
-                  "relative flex flex-col justify-between rounded-2xl border p-5 transition-all duration-300",
+                  "relative flex flex-col justify-between rounded-2xl border p-5 transition-[border-color,background-color] duration-300",
                   !isUnlocked
                     ? "border-zinc-800/40 bg-zinc-900/20 opacity-60"
                     : isEquipped
-                    ? "border-[#bd0df2] bg-[#bd0df2]/15 shadow-[0_0_25px_rgba(189,13,242,0.25)] ring-1 ring-[#bd0df2]/50"
+                    ? "border-primary bg-primary/15 shadow-[0_0_25px_var(--theme-glow)] ring-1 ring-primary/50"
                     : "border-zinc-800/80 bg-zinc-900/50 hover:border-zinc-700 hover:bg-zinc-900/80"
                 )}
               >
@@ -584,15 +622,15 @@ export function GuildRewardsCustomizationModule({
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2">
                       <span className={cn("rounded-md border px-2.5 py-0.5 text-xs font-black uppercase tracking-wider", getRarityStyle(item.rarity))}>
-                        {item.rarity}
+                        {RARITY_LABELS_PT[item.rarity]}
                       </span>
                       {item.gameTag && (
-                        <span className="rounded-md border border-purple-500/30 bg-purple-950/40 px-2 py-0.5 text-xs font-bold text-purple-300">
+                        <span className="rounded-md border border-primary/35 bg-primary/15 px-2 py-0.5 text-xs font-bold text-primary">
                           🎮 {item.gameTag}
                         </span>
                       )}
                     </div>
-                    <span className="text-xs font-mono font-bold text-zinc-300">
+                    <span className="text-xs font-mono font-bold text-zinc-300 tabular-nums">
                       Nv. {item.level}
                     </span>
                   </div>
@@ -601,7 +639,7 @@ export function GuildRewardsCustomizationModule({
                   <div className="my-4 flex items-center justify-center min-h-[140px]">
                     {item.assetUrl ? (
                       <div className="relative h-28 w-28 sm:h-32 sm:w-32 transition-transform duration-300 hover:scale-110">
-                        <div className="pointer-events-none absolute inset-0 rounded-full bg-amber-500/25 blur-2xl animate-pulse" />
+                        <div className="pointer-events-none absolute inset-0 rounded-full bg-amber-500/25 blur-2xl animate-pulse motion-reduce:animate-none" />
                         <Image
                           src={item.assetUrl}
                           alt={item.name}
@@ -623,9 +661,9 @@ export function GuildRewardsCustomizationModule({
                     )}
                   </div>
 
-                  <h4 className="text-sm sm:text-base font-bold text-white text-center mt-2 truncate">
+                  <h3 className="text-sm sm:text-base font-bold text-white text-center mt-2 truncate">
                     {item.name}
-                  </h4>
+                  </h3>
                 </div>
 
                 {/* Actions */}
@@ -636,7 +674,7 @@ export function GuildRewardsCustomizationModule({
                       Bloqueado (Requer Nível {item.level})
                     </div>
                   ) : isEquipped ? (
-                    <div className="flex items-center justify-center gap-2 rounded-xl border border-[#bd0df2]/50 bg-[#bd0df2]/20 py-2.5 text-xs font-black uppercase tracking-wider text-[#bd0df2] shadow-[0_0_15px_rgba(189,13,242,0.3)] w-full">
+                    <div className="flex items-center justify-center gap-2 rounded-xl border border-primary/50 bg-primary/20 py-2.5 text-xs font-black uppercase tracking-wider text-primary shadow-[0_0_15px_var(--theme-glow)] w-full">
                       <Check className="h-4 w-4" />
                       Equipado na Sede
                     </div>
@@ -645,7 +683,7 @@ export function GuildRewardsCustomizationModule({
                       type="button"
                       disabled={!isLeader || isLoading}
                       onClick={() => handleDirectEquip(item)}
-                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#bd0df2] py-2.5 px-4 text-xs font-black uppercase tracking-wider text-white hover:bg-[#a60cd5] transition-all shadow-[0_0_15px_rgba(189,13,242,0.3)] disabled:opacity-50 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
+                      className="no-theme flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-primary py-2.5 px-4 text-xs font-black uppercase tracking-wider text-primary-foreground hover:brightness-110 transition-colors shadow-[0_0_15px_var(--theme-glow)] disabled:opacity-50 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
                     >
                       {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : isLeader ? "Equipar na Sede" : "Apenas Líder"}
                     </button>
@@ -674,11 +712,11 @@ export function GuildRewardsCustomizationModule({
               <div
                 key={item.id}
                 className={cn(
-                  "relative flex flex-col justify-between rounded-2xl border p-5 transition-all duration-300",
+                  "relative flex flex-col justify-between rounded-2xl border p-5 transition-[border-color,background-color] duration-300",
                   !isUnlocked
                     ? "border-zinc-800/40 bg-zinc-900/20 opacity-60"
                     : isEquipped
-                    ? "border-white/40 bg-white/5 shadow-[0_0_30px_rgba(255,255,255,0.15)] ring-1 ring-white/30"
+                    ? "border-primary bg-primary/15 shadow-[0_0_25px_var(--theme-glow)] ring-1 ring-primary/50"
                     : "border-zinc-800/80 bg-zinc-900/50 hover:border-zinc-700 hover:bg-zinc-900/80"
                 )}
               >
@@ -686,7 +724,7 @@ export function GuildRewardsCustomizationModule({
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2">
                       <span className={cn("rounded-md border px-2.5 py-0.5 text-xs font-black uppercase tracking-wider", getRarityStyle(item.rarity))}>
-                        {item.rarity}
+                        {RARITY_LABELS_PT[item.rarity]}
                       </span>
                       {item.gameTag && (
                         <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-xs font-bold text-zinc-300">
@@ -694,7 +732,7 @@ export function GuildRewardsCustomizationModule({
                         </span>
                       )}
                     </div>
-                    <span className="text-xs font-mono font-bold text-zinc-300">
+                    <span className="text-xs font-mono font-bold text-zinc-300 tabular-nums">
                       Nv. {item.level}
                     </span>
                   </div>
@@ -702,7 +740,7 @@ export function GuildRewardsCustomizationModule({
                   {/* Title Custom Game-Authentic Showcase Badge */}
                   <div className="my-5 flex flex-col items-center justify-center min-h-[100px] rounded-2xl border border-white/5 bg-zinc-950/70 p-4 shadow-inner relative overflow-hidden">
                     <div className={cn(
-                      "inline-flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:text-sm font-black uppercase tracking-wider backdrop-blur-md transition-all duration-300 hover:scale-105 text-center",
+                      "inline-flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:text-sm font-black uppercase tracking-wider backdrop-blur-md transition-transform duration-300 hover:scale-105 text-center",
                       item.cssClass || "border-amber-400/40 bg-amber-400/10 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.2)]"
                     )}>
                       {renderTitleIcon(item.icon, "h-5 w-5")}
@@ -731,9 +769,9 @@ export function GuildRewardsCustomizationModule({
                       type="button"
                       disabled={!isLeader || isLoading}
                       onClick={() => handleDirectEquip(item)}
-                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-zinc-100 to-zinc-300 text-zinc-950 py-2.5 px-4 text-xs font-black uppercase tracking-wider hover:brightness-110 transition-all shadow-md disabled:opacity-50 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
+                      className="no-theme flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-primary py-2.5 px-4 text-xs font-black uppercase tracking-wider text-primary-foreground hover:brightness-110 transition-colors shadow-[0_0_15px_var(--theme-glow)] disabled:opacity-50 w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
                     >
-                      {isLoading ? <Loader2 className="h-4 w-4 animate-spin text-zinc-950" /> : isLeader ? "Equipar na Sede" : "Apenas Líder"}
+                      {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : isLeader ? "Equipar na Sede" : "Apenas Líder"}
                     </button>
                   )}
                 </div>
@@ -756,17 +794,17 @@ export function GuildRewardsCustomizationModule({
               ? `Visualização em tela cheia do banner ${inspectBanner.name}`
               : "Visualização de banner em tela cheia"
           }
-          className="flex max-h-[90vh] w-[calc(100vw-2rem)] max-w-5xl flex-col gap-0 overflow-hidden rounded-3xl border border-white/20 bg-zinc-950 p-0 shadow-2xl shadow-[#bd0df2]/20"
+          className="flex max-h-[90vh] w-[calc(100vw-2rem)] max-w-5xl flex-col gap-0 overflow-hidden overscroll-contain rounded-3xl border border-white/20 bg-zinc-950 p-0 shadow-[0_0_40px_var(--theme-glow)]"
         >
           {inspectBanner && (
             <>
               <DialogHeader className="flex flex-row items-center justify-between space-y-0 border-b border-white/10 bg-zinc-900/80 px-6 py-4 pr-14 text-left">
                 <div className="flex flex-wrap items-center gap-3 min-w-0">
                   <span className={cn("rounded-md border px-2.5 py-0.5 text-xs font-black uppercase tracking-wider", getRarityStyle(inspectBanner.rarity))}>
-                    {inspectBanner.rarity}
+                    {RARITY_LABELS_PT[inspectBanner.rarity]}
                   </span>
                   {inspectBanner.gameTag && (
-                    <span className="rounded-md border border-cyan-500/30 bg-cyan-950/40 px-2 py-0.5 text-xs font-bold text-cyan-300">
+                    <span className="rounded-md border border-secondary/40 bg-secondary/15 px-2 py-0.5 text-xs font-bold text-secondary">
                       🎮 {inspectBanner.gameTag}
                     </span>
                   )}
@@ -810,7 +848,7 @@ export function GuildRewardsCustomizationModule({
                   <button
                     type="button"
                     onClick={() => setInspectBanner(null)}
-                    className="rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-zinc-700 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900"
+                    className="no-theme min-h-11 sm:min-h-10 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-zinc-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900"
                   >
                     Fechar
                   </button>
@@ -821,9 +859,9 @@ export function GuildRewardsCustomizationModule({
                         handleDirectEquip(inspectBanner);
                         setInspectBanner(null);
                       }}
-                      className="flex items-center gap-2 rounded-xl bg-[#bd0df2] px-5 py-2.5 text-xs font-black uppercase tracking-wider text-white shadow-[0_0_15px_rgba(189,13,242,0.4)] hover:bg-[#a60cd5] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900"
+                      className="no-theme flex min-h-11 sm:min-h-10 items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-xs font-black uppercase tracking-wider text-primary-foreground shadow-[0_0_15px_var(--theme-glow)] hover:brightness-110 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900"
                     >
-                      <Check className="h-4 w-4" />
+                      <Check aria-hidden="true" className="h-4 w-4" />
                       Equipar na Sede
                     </button>
                   )}

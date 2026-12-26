@@ -28,7 +28,7 @@ Convenção de relatório de saída: `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}.m
 | :----: | :--------------------------------------------------------------- | :--------------: | :----------------------------------------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **M0** | Core, Infraestrutura & Shared UI                                 |        —         |                    `Pendente`                    | —                                                                                                                                                                                                                                                       |
 | **M1** | Autenticação, Usuários & Segurança de Acesso                     |    2026-12-22    |              `Auditado e corrigido`              | [Plano](2026-12-21/audit-M1-auth-security-prompt-e-plano.md) · [PDF do plano](2026-12-21/audit-M1-auth-security-prompt-e-plano.pdf)                                                                                                                     |
-| **M2** | Guildas, Multi-Tenancy & Convites                                |    2026-12-23    |              `Auditado e corrigido`              | [Plano](2026-12-23/audit-M2-guilds-multitenancy-prompt-e-plano.md) · [PDF do plano](2026-12-23/audit-M2-guilds-multitenancy-prompt-e-plano.pdf)                                                                                                         |
+| **M2** | Guildas, Multi-Tenancy & Convites                                |    2026-12-26    |              `Auditado e corrigido`              | [Plano](2026-12-23/audit-M2-guilds-multitenancy-prompt-e-plano.md) · [PDF](2026-12-23/audit-M2-guilds-multitenancy-prompt-e-plano.pdf) · [Plano UI/UX](2026-12-24/audit-M2-guild-uiux-prompt-e-plano.md) · [PDF UI/UX](2026-12-24/audit-M2-guild-uiux-prompt-e-plano.pdf) |
 | **M3** | Randomizer, Pausa Ativa & Quests Pessoais                        |        —         |                    `Pendente`                    | —                                                                                                                                                                                                                                                       |
 | **M4** | Notice Board (Mural de Contratos por IA)                         |        —         |                    `Pendente`                    | —                                                                                                                                                                                                                                                       |
 | **M5** | Dashboard Central & Hub da Guilda                                |        —         |                    `Pendente`                    | —                                                                                                                                                                                                                                                       |
@@ -162,7 +162,7 @@ flowchart TD
     - **Rotas:** `src/app/(main)/guild/page.tsx`, `src/app/(main)/invite/[code]/page.tsx`
     - **Actions & Engines:** `src/app/lib/guild-actions.ts`, `src/app/lib/guild-gamification-actions.ts`, `src/lib/guild-xp-engine.ts`, `src/lib/guild-gamification-utils.ts`, `src/lib/guild-gamification-sync.ts`, `src/lib/constants/guild-rewards.ts`
     - **Helpers Puros de M2:** `src/lib/guild-radar-auth.ts`, `src/lib/guild-gamification-auth.ts`, `src/lib/guild-security.ts`, `src/lib/guild-validation.ts`, `src/lib/guild-governance.ts`, `src/lib/guild-concurrency.ts`, `src/lib/guild-client-ux.ts`
-    - **Componentes (`src/components/guild/*`):** `AcceptInviteButton.tsx`, `CreateGuildModal.tsx`, `GuildEmptyState.tsx`, `GuildHeader.tsx`, `GuildMascotCompanion.tsx`, `GuildRewardsCustomizationModule.tsx`, `GuildRoster.tsx`, `GuildSettingsModal.tsx`, `GuildSwitcher.tsx`, `JoinGuildModal.tsx` *(removidos em `B1`: `GuildCustomizerModal.tsx`, `GuildRewardsShowcase.tsx`)*
+    - **Componentes (`src/components/guild/*` — 11 ativos):** `AcceptInviteButton.tsx`, `CreateGuildModal.tsx`, `GuildEmptyState.tsx`, `GuildHeader.tsx`, `GuildMascotCompanion.tsx`, `GuildRewardsCustomizationModule.tsx`, `GuildRoster.tsx`, `GuildSettingsModal.tsx`, `GuildStatusBanner.tsx`, `GuildSwitcher.tsx`, `JoinGuildModal.tsx` _(removidos em `B1`: `GuildCustomizerModal.tsx`, `GuildRewardsShowcase.tsx`)_
 - **Modelos & Enums Prisma:** `Guild`, `GuildMember`, `GuildRole` (`LEADER`, `MEMBER`).
 - **Testes Relacionados (16 specs):**
     - `tests/guild-custom-rules.spec.ts`
@@ -181,7 +181,7 @@ flowchart TD
     - `tests/guild-modals-a11y-ux03.spec.ts`
     - `tests/guild-media-clipboard-m2.spec.ts`
     - `tests/guild-cosmetics-cleanup-b1.spec.ts`
-- **Fronteiras:** Depende de M1 (sessão) e M0; fornece contexto de `guild_id` e regras de cota/slots para M3, M4, M5, M6 e M9. _(Fronteira M2 ↔ M5: `src/components/dashboard/GuildDashboardWidget.tsx` permanece compatível via `ActiveGuildDetailsDTO` e alias `@deprecated totalHoursPlayed` em `getGuildStats()`; os fallbacks legados `Math.max(2/3, guild.level)`, `.includes()` e a migração para `totalPlatinums` ficam reservados para auditoria no módulo **M5**.)_
+- **Fronteiras:** Depende de M1 (sessão) e M0; fornece contexto de `guild_id` e regras de cota/slots para M3, M4, M5, M6 e M9. _(Fronteira M2 ↔ M5: `src/components/dashboard/GuildDashboardWidget.tsx` permanece compatível via `ActiveGuildDetailsDTO` e alias `@deprecated totalHoursPlayed` em `getGuildStats()`; os fallbacks legados `Math.max(2/3, guild.level)`, `.includes()` e a migração para `totalPlatinums` ficam reservados para auditoria no módulo **M5**. Fronteira M2 ↔ M0: em `UX11`/`UX08`, já foram corrigidos microtexto/semântica/ergonomia em `sidebar.tsx`, `bottom-nav.tsx`, `app-logo.tsx`, `user-avatar.tsx` e `dialog.tsx`; o restante de **M0** — incluindo scale `theme-pixel` `11.52px` e alinhamento `--primary` ↔ `--theme-primary` — permanece `Pendente`.)_
 - **Checklist de Riscos Específicos:**
     - Isolamento multi-tenant: verificar se toda leitura/mutação checa `GuildMember` do usuário logado.
     - Escalação de privilégio: apenas `LEADER` / `owner_id` deve alterar configurações, cosméticos da guilda ou remover membros.
@@ -346,19 +346,17 @@ flowchart TD
 
 ## 🛡️ Protocolo de Auditoria Módulo a Módulo
 
-### Tipos de Auditoria Suportados (Quando Usar Cada Formato)
+### Formato Oficial de Auditoria (Plano Unificado por Fase + PDF Editorial)
 
-|    Tipo    | Nome                                                                 | Saída Padrão                                                          | Quando Usar                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| :--------: | :------------------------------------------------------------------- | :-------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Tipo A** | **Auditoria Diagnóstica Pura**                                       | `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}.md`                         | Primeira varredura de módulos estáveis (`M1`, `M2`, `M5`, `M6`, `M7`, `M0`), levantando achados por severidade sem editar código.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| **Tipo B** | **Plano Unificado de Correções (1 Prompt por Fase + PDF Editorial)** | `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}-prompt-e-plano.md` + `.pdf` | Padrão oficial para módulos com bugs ou refatorações em múltiplas frentes (ex.: `M3+`): **(1)** Capa com Matriz de Prioridade `Tier S/A/B/C` clicável, **(2)** Índice por Fase (2–5 IDs correlatos por fase), **(3)** Protocolo Comum (`01–08`), **(4)** **1 prompt consolidado por Fase** (1 chat limpo por Fase com aprovação em lote + fichas detalhadas por ID + comparativo visual Antes/Depois via Playwright headless nas tasks de UI/UX), **(5)** Dependências e **(6)** Registro de Execução granular por ID. Segue a skill global `audit-plan-unified`. |
+- **Saída padrão única:** `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}-prompt-e-plano.md` + `.pdf`
+- **Estrutura obrigatória (skill global `audit-plan-unified`):** **(1)** Capa com Matriz de Prioridade `Tier S/A/B/C` clicável, **(2)** Índice por Fase (2–5 IDs correlatos por fase), **(3)** Protocolo Comum (`01–08`), **(4)** **1 prompt consolidado por Fase — nunca por ID** (1 chat limpo por Fase com aprovação em lote + fichas detalhadas por ID + pré-diagnóstico com `impeccable` e `web-design-guidelines` + comparativo visual Antes/Depois via Playwright headless nas fases de UI/UX), **(5)** Dependências e **(6)** Registro de Execução granular por ID.
 
 ### Os 5 Pilares Obrigatórios (+ Pilar 6 Condicional para Módulos com IA)
 
 1. **Segurança (OWASP 2025 & Multi-Tenancy):** autenticação, autorização, RBAC, isolamento de `guild_id`/`user_id`, validação/sanitização de inputs, proteção de rotas/APIs (incluindo rotas híbridas públicas como `?share=CODE`) e segredos.
 2. **Regras de Negócio, Integridade de Dados & Concorrência:** invariantes do domínio, locks pessimistas, transações atômicas, prevenção de TOCTOU, imparcialidade de sorteios/engines e consistência de estados no Prisma.
 3. **Performance, Queries Prisma & Memory Leaks:** N+1, índices faltantes, payloads grandes, caches em memória sem TTL, listeners/timers/Web Audio não limpos (ex: `setInterval` de roletas sem cleanup).
-4. **UX/UI, Acessibilidade & Regras do `GEMINI.md`:** Dual-Paradigm (Desktop `lg` 4x1 vs Mobile tátil), política anti-microtexto (mínimo `text-xs` em badges, `text-sm sm:text-base` em títulos/métricas), acessibilidade e respeito à exceção oficial da marca (`#bd0df2` Cyberpunk Neon).
+4. **UX/UI, Acessibilidade & Regras do `GEMINI.md`:** executar **`impeccable`** (`critique` + `adapt` + `detect --json`, respeitando `.agent/skills/impeccable/reference/project-calibration.md`) + **`web-design-guidelines`** (`command.md`) — usando **fluxo `critique` dual-agent completo em módulos com UI pesada** e **modo enxuto (`detect` + `adapt` + `web-design-guidelines`) em módulos com UI leve** — acompanhado de captura **Playwright headless diagnóstica** (`1440×900` + `390×844`, telemetria DOM, smoke de interações/modais/temas e inspeção visual seletiva de 4–6 PNGs em `medium`). Cobrir Dual-Paradigm (Desktop `lg` `4x1` vs Mobile `2x2`/tátil `>= 44×44px`), política anti-microtexto (mínimo `text-xs` em badges, `text-sm sm:text-base` em títulos/métricas), coesão nos 5 temas sem vazamento de `#bd0df2`/roxo hardcoded e respeito à exceção oficial da marca (`#bd0df2` Cyberpunk Neon).
 5. **Clean Code, Tipagem TypeScript & Cobertura de Testes:** duplicação de lógica, `any` implícito/explícito, tratamento de erros silencioso e lacunas nos specs/scripts de verificação do módulo.
 6. **_(Condicional — Módulos `M4`, `M8` e `M9`)_ Governança de IA & Fidelidade Factual:** escopo estrito por item/jogo selecionado (nunca varrer listas inteiras à toa), cache compartilhado em banco com cooldown/circuit-breaker contra gasto duplicado, validação Zod antes de persistir saídas de LLM e checagem anti-alucinação de dados reais de jogos.
 
@@ -368,39 +366,29 @@ flowchart TD
 - **Leitura estrita por escopo:** ler apenas os arquivos listados no módulo alvo + o trecho relevante de `prisma/schema.prisma`. Não varrer `src/` inteiro.
 - **Respeitar itens `[BY DESIGN]`:** não gastar tokens nem reportar falsos positivos sobre a paleta `#bd0df2` (exceção oficial em `GEMINI.md`), `ORDER BY RANDOM()` no Dashboard (`M5`), ou ausência de XP no `Builds Lottery` (`M9`).
 - **Validação focada:** rodar `npx tsc --noEmit` e apenas os arquivos `.spec.ts` / scripts listados no módulo.
-- **Persistência:** salvar o relatório em `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}.md` (ou `-prompt-e-plano.md` + `.pdf` no Tipo B) e atualizar a tabela **Tracker de Auditorias** neste arquivo.
+- **Inspeção visual controlada por orçamento:** usar Playwright headless (evitando `browser_subagent` interativo), inspecionando 4–6 PNGs prioritários em `MediaResolution: "medium"` no pré-diagnóstico e 2–4 PNGs no "Depois" de fases UI/UX, sem leituras em `"high"` ou capturas redundantes.
+- **Persistência:** salvar o relatório em `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}-prompt-e-plano.md` + `.pdf` e atualizar a tabela **Tracker de Auditorias** neste arquivo.
 
 ---
 
-## 📋 Templates de Prompt para Iniciar um Audit Modular
+## 📋 Template Oficial de Prompt para Iniciar um Audit Modular
 
-### Template Tipo A — Auditoria Diagnóstica Pura
-
-Copie e cole em uma **nova conversa**, substituindo `[M3]` pelo módulo desejado e `YYYY-MM-DD` pela data atual:
+Copie e cole em uma **nova conversa**, substituindo `[M3]` pelo módulo desejado e `YYYY-MM-DD` pela data atual (**1 prompt consolidado por Fase — nunca por ID**, 1 chat limpo por Fase, com aprovação em lote, Registro de Execução granular por ID e pré-diagnóstico + Antes/Depois via Playwright headless nas fases de UI/UX, seguindo a skill global `audit-plan-unified`):
 
 ```markdown
-Quero fazer uma **auditoria completa do módulo [M3]** seguindo estritamente o protocolo definido em @docs/audits/MODULOS_E_AUDITORIA.md.
+Quero fazer a **auditoria completa e gerar o Plano Unificado de Correções (1 prompt por Fase, nunca por ID)** do módulo [M3], seguindo @docs/audits/MODULOS_E_AUDITORIA.md e a skill global `audit-plan-unified`.
 
-Regras da sessão:
+Regras da sessão (somente leitura — não edite código da aplicação):
 
-1. Leia apenas @docs/audits/MODULOS_E_AUDITORIA.md (seção do módulo [M3]), os arquivos listados nele e os respectivos modelos em @prisma/schema.prisma. Não faça varredura global do repositório.
-2. Audite os 5 pilares obrigatórios (e o Pilar 6 se o módulo for M4, M8 ou M9).
-3. Respeite os itens [BY DESIGN] (exceção Cyberpunk Neon #bd0df2, ORDER BY RANDOM() no Dashboard e ausência de XP no Builds Lottery).
-4. Execute `npx tsc --noEmit` e apenas os testes listados para o módulo [M3].
-5. Gere o relatório estruturado em `docs/audits/YYYY-MM-DD/` (ex.: `audit-M3-randomizer.md`) com severidades (Crítico, Alto, Médio, Baixo) e plano de correção objetivo, sem editar código ainda.
-```
-
-### Template Tipo B — Plano Unificado de Correções (1 Prompt por Fase + PDF Editorial)
-
-Use como padrão para gerar planos consolidados por Fase (1 chat limpo por Fase, com aprovação em lote, Registro de Execução por ID e comparativo visual Antes/Depois via Playwright headless nas tasks de UI/UX, seguindo a skill global `audit-plan-unified`):
-
-```markdown
-Quero gerar um **Plano Unificado de Correções (Tipo B — 1 prompt por Fase)** do módulo [M3] seguindo @docs/audits/MODULOS_E_AUDITORIA.md e a skill global `audit-plan-unified`.
-
-Regras da sessão:
-
-1. Leia apenas os arquivos listados na seção [M3] de @docs/audits/MODULOS_E_AUDITORIA.md e os modelos relacionados em @prisma/schema.prisma.
-2. Faça o pré-diagnóstico real linha-a-linha (Segurança, Regras/Dados, Concorrência, UX/A11y e Testes). Bugs/requisitos extras (se houver): [LISTAR ou "apenas achados da auditoria"].
-3. Estruture `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}-prompt-e-plano.md` e a versão editorial `.pdf` (1 página por prompt de Fase + páginas complementares de detalhes quando necessário + links internos clicáveis) com: Capa + Matriz Tier S/A/B/C, Índice por Fase (2–5 IDs correlatos por fase), Protocolo Comum (01–08 com aprovação em lote e comparativo visual Antes/Depois via Playwright headless para UI/UX), fichas detalhadas por ID (+ fase de homologação `H1`/`H2`), Dependências e Registro de Execução granular por ID.
-4. Atualize o Tracker em @docs/audits/MODULOS_E_AUDITORIA.md.
+1. **Escopo estrito:** leia apenas a seção [M3] de @docs/audits/MODULOS_E_AUDITORIA.md, os arquivos listados nela e os respectivos modelos em @prisma/schema.prisma. Não faça varredura global do repositório.
+2. **Pré-diagnóstico linha-a-linha:** audite os 5 pilares obrigatórios (e o Pilar 6 se o módulo for M4, M8 ou M9), respeitando os itens [BY DESIGN] (exceção Cyberpunk Neon `#bd0df2`, `ORDER BY RANDOM()` no Dashboard e ausência de XP no Builds Lottery). Bugs/requisitos extras (se houver): [LISTAR ou "apenas achados da auditoria"].
+3. **Pré-diagnóstico Frontend (antes de fechar os IDs `UX*`):** quando o módulo tiver interface/UI, execute `impeccable` (`critique` dual-agent em UI pesada / modo enxuto `detect` + `adapt` em UI leve, respeitando `project-calibration.md`) + `web-design-guidelines` + Playwright headless diagnóstico (Desktop `1440×900` + Mobile `390×844`, telemetria DOM, smoke de interações/modais/temas e inspeção visual seletiva de 4–6 PNGs em `MediaResolution: "medium"`).
+4. **Validação focada:** execute `npx tsc --noEmit` e apenas os testes/scripts listados para o módulo [M3].
+5. **Entregáveis:** gere `docs/audits/YYYY-MM-DD/audit-M{N}-{slug}-prompt-e-plano.md` e a versão editorial `.pdf` (1 página por prompt consolidado de Fase + páginas complementares de detalhes quando necessário + links internos clicáveis) contendo:
+   - Capa + Matriz de Prioridade `Tier S/A/B/C`;
+   - Índice por Fase (2–5 IDs correlatos por fase);
+   - Protocolo Comum (`01–08` com aprovação em lote, validação `impeccable detect` + `web-design-guidelines` e comparativo visual Antes/Depois via Playwright headless com inspeção seletiva em `medium` para fases UI/UX);
+   - 1 prompt consolidado por Fase (**nunca por ID**) + fichas detalhadas por ID (+ fase de homologação `H1`/`H2`);
+   - Dependências e Registro de Execução granular por ID.
+6. Atualize o Tracker em @docs/audits/MODULOS_E_AUDITORIA.md.
 ```

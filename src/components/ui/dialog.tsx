@@ -38,15 +38,15 @@ const DialogContent = React.forwardRef<
         <DialogPrimitive.Content
             ref={ref}
             className={cn(
-                "bg-theme-card border-theme text-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] fixed top-[50%] left-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border p-6 shadow-2xl backdrop-blur-2xl duration-200 sm:rounded-2xl",
+                "bg-theme-card border-theme text-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] fixed top-[50%] left-[50%] z-50 grid w-[calc(100vw-1.5rem)] sm:w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 rounded-2xl border p-6 overscroll-contain shadow-2xl backdrop-blur-2xl duration-200",
                 className,
             )}
             {...props}
         >
             {children}
-            <DialogPrimitive.Close className="ring-offset-background focus:ring-ring hover:bg-white/10 hover:text-white absolute top-4 right-4 rounded-xl p-1.5 opacity-70 transition-all hover:opacity-100 focus:outline-none disabled:pointer-events-none">
-                <X className="h-4 w-4" />
-                <span className="sr-only">Close</span>
+            <DialogPrimitive.Close className="ring-offset-background focus-visible:ring-ring hover:bg-white/10 hover:text-white absolute top-2.5 right-2.5 sm:top-3.5 sm:right-3.5 flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-xl opacity-75 transition-colors hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none">
+                <X aria-hidden="true" className="h-4 w-4" />
+                <span className="sr-only">Fechar</span>
             </DialogPrimitive.Close>
         </DialogPrimitive.Content>
     </DialogPortal>

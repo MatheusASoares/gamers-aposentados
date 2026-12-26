@@ -123,11 +123,11 @@ test.describe("UX02 — Feedback de erro, sincronização de estado e a11y (Arm�
         const roster = readGuildComponent("GuildRoster.tsx");
 
         expect(switcher).not.toMatch(/focus:outline-none(?!\s)/);
-        expect(switcher).toContain("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2]");
+        expect(switcher).toContain("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary");
         expect(switcher).toContain("aria-busy={isSwitching}");
 
         expect(roster).toContain("aria-label={`Opções de ${m.name}`}");
-        expect(roster).toContain("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#bd0df2]");
+        expect(roster).toContain("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary");
         expect(roster).toContain("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400");
     });
 });

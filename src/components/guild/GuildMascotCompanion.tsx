@@ -59,6 +59,7 @@ function MascotSpeechIcon({
   accentColor?: string;
 }) {
   const iconProps = {
+    "aria-hidden": true as const,
     className: cn("h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 transition-transform", accentColor),
   };
 
@@ -66,13 +67,13 @@ function MascotSpeechIcon({
     case "Zap":
       return <Zap {...iconProps} className={cn(iconProps.className, "animate-pulse motion-reduce:animate-none")} />;
     case "Leaf":
-      return <Leaf {...iconProps} className={cn(iconProps.className, "animate-bounce motion-reduce:animate-none")} />;
+      return <Leaf {...iconProps} className={cn(iconProps.className, "animate-pulse motion-reduce:animate-none")} />;
     case "Beer":
       return <Beer {...iconProps} className={cn(iconProps.className, "animate-pulse motion-reduce:animate-none")} />;
     case "Flame":
       return <Flame {...iconProps} className={cn(iconProps.className, "animate-pulse motion-reduce:animate-none")} />;
     case "Crown":
-      return <Crown {...iconProps} className={cn(iconProps.className, "animate-bounce motion-reduce:animate-none")} />;
+      return <Crown {...iconProps} className={cn(iconProps.className, "animate-pulse motion-reduce:animate-none")} />;
     case "Sparkles":
     default:
       return <Sparkles {...iconProps} className={cn(iconProps.className, "animate-spin-slow motion-reduce:animate-none")} />;
@@ -118,14 +119,15 @@ export function GuildMascotCompanion({
   const hasVideoError = Boolean(mascot?.id && videoErrorMascotId === mascot.id);
   const mediaSources = mascot?.assetUrl ? resolveMascotMediaSources(mascot.assetUrl) : null;
   const shouldPlayVideo = Boolean(animated && !hasVideoError && mediaSources);
+  const shouldAnimateMotion = Boolean(animated);
 
   const defaultTheme: MascotThemeConfig = {
-    borderColor: "border-[#bd0df2]/70",
-    glowColor: "rgba(189, 13, 242, 0.45)",
+    borderColor: "border-primary/70",
+    glowColor: "var(--theme-glow)",
     textColor: "text-white",
-    pointerBorder: "border-[#bd0df2]/70",
+    pointerBorder: "border-primary/70",
     iconName: "Sparkles",
-    accentColor: "text-[#bd0df2]",
+    accentColor: "text-theme-primary",
   };
 
   const theme = mascot?.mascotTheme || defaultTheme;
@@ -133,7 +135,7 @@ export function GuildMascotCompanion({
   const fallbackPhrases = [
     "Miau! O backlog da Steam nunca dorme, humano!",
     "Acorda, Samurai! Temos um jogo pra zerar!",
-    "Ronrom... Esse esquadrão é lendário!",
+    "Ronrom… Esse esquadrão é lendário!",
     "Scanner detectou 100% de carisma nesta guilda!",
     "Pronto para a próxima Quest!",
   ];
@@ -282,7 +284,7 @@ export function GuildMascotCompanion({
     };
   }, [enableParallax]);
 
-  const handlePoke = (e: React.MouseEvent | React.KeyboardEvent) => {
+  const handlePoke = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!interactive) return;
 
@@ -299,14 +301,6 @@ export function GuildMascotCompanion({
     }, 4500);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (!interactive) return;
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      handlePoke(e);
-    }
-  };
-
   if (!mascot || !mascot.assetUrl) {
     return null;
   }
@@ -318,11 +312,50 @@ export function GuildMascotCompanion({
     xl: "h-48 w-48 sm:h-60 sm:w-60 lg:h-72 lg:w-72",
   }[size];
 
+  const mascotVisual = !hasImageError && mediaSources ? (
+    shouldPlayVideo ? (
+      <video
+        ref={videoRef}
+        key={`mascot-video-${mascot.id}-${mediaSources.videoWebmSrc}`}
+        src={mediaSources.videoWebmSrc}
+        poster={mediaSources.imagePngSrc}
+        autoPlay
+        loop
+        muted
+        playsInline
+        preload="auto"
+        onError={() => setVideoErrorMascotId(mascot.id)}
+        className="h-full w-full object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.9)] filter transition-[filter] duration-300 group-hover:drop-shadow-[0_0_25px_var(--theme-primary)]"
+      />
+    ) : (
+      <Image
+        key={`mascot-img-${mascot.id}-${mediaSources.imagePngSrc}`}
+        src={mediaSources.imagePngSrc}
+        alt={mascot.name}
+        fill
+        priority
+        unoptimized
+        onError={() => setImageErrorMascotId(mascot.id)}
+        sizes="320px"
+        className="object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.9)] filter transition-[filter] duration-300 group-hover:drop-shadow-[0_0_22px_var(--theme-primary)]"
+      />
+    )
+  ) : (
+    <div className="flex h-full w-full items-center justify-center rounded-2xl border border-theme bg-theme-card p-3 text-theme-primary shadow-[0_0_20px_var(--theme-glow)]">
+      <Sparkles aria-hidden="true" className="h-10 w-10 animate-pulse motion-reduce:animate-none text-theme-primary" />
+    </div>
+  );
+
   return (
     <div
       ref={containerRef}
       className={cn("relative flex flex-col items-center select-none", className)}
     >
+      {/* Persistent polite live region for screen readers */}
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {speechBubble ?? ""}
+      </div>
+
       {/* 1. Holographic Speech Bubble Popup */}
       {speechBubble && (
         bubblePosition === "left" ? (
@@ -331,17 +364,17 @@ export function GuildMascotCompanion({
               boxShadow: `0 0 25px ${theme.glowColor}, inset 0 0 12px ${theme.glowColor}`,
             }}
             className={cn(
-              "absolute right-[102%] sm:right-[105%] top-0 sm:top-2 z-50 flex items-start sm:items-center gap-1.5 sm:gap-2.5 rounded-2xl border bg-zinc-950/95 px-3.5 py-2 sm:px-4 sm:py-2.5 text-xs md:text-sm font-bold backdrop-blur-xl w-max max-w-[190px] sm:max-w-[300px] text-left leading-snug break-words animate-fade-in",
+              "absolute top-[calc(100%+0.75rem)] right-0 left-auto sm:left-auto sm:right-[105%] sm:top-2 z-50 flex items-start sm:items-center gap-1.5 sm:gap-2.5 rounded-2xl border bg-zinc-950/95 px-3.5 py-2 sm:px-4 sm:py-2.5 text-xs md:text-sm font-bold backdrop-blur-xl w-max max-w-[min(calc(100vw-2rem),260px)] sm:max-w-[300px] text-left leading-snug break-words animate-fade-in",
               theme.borderColor,
               theme.textColor
             )}
           >
             <MascotSpeechIcon iconName={theme.iconName} accentColor={theme.accentColor} />
             <span className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">{speechBubble}</span>
-            {/* Holographic pointer pointing right */}
+            {/* Holographic pointer: up on mobile (< sm), right on desktop (>= sm) */}
             <div
               className={cn(
-                "absolute -right-1.5 top-1/2 -translate-y-1/2 h-3 w-3 rotate-45 border-r border-t bg-zinc-950",
+                "absolute -top-1.5 right-6 sm:top-1/2 sm:-translate-y-1/2 sm:-right-1.5 h-3 w-3 rotate-45 border-l border-t sm:border-l-0 sm:border-r sm:border-t bg-zinc-950",
                 theme.pointerBorder
               )}
             />
@@ -370,8 +403,6 @@ export function GuildMascotCompanion({
         )
       )}
 
-
-
       {/* 2. Outer Parallax Wrapper (Mouse 3D Tilt) */}
       <div
         ref={parallaxRef}
@@ -385,7 +416,7 @@ export function GuildMascotCompanion({
         <div
           className={cn(
             "relative flex items-center justify-center",
-            animated ? "animate-mascot-idle" : ""
+            shouldAnimateMotion ? "animate-mascot-idle" : ""
           )}
         >
           {/* Ambient Glow Aura */}
@@ -393,61 +424,29 @@ export function GuildMascotCompanion({
             style={{ backgroundColor: theme.glowColor }}
             className={cn(
               "pointer-events-none absolute inset-0 -z-10 rounded-full opacity-35 blur-xl",
-              animated ? "animate-pulse" : ""
+              shouldAnimateMotion ? "animate-pulse" : ""
             )}
           />
 
           {/* Clickable Mascot Body */}
-          <div
-            onClick={handlePoke}
-            onKeyDown={interactive ? handleKeyDown : undefined}
-            role={interactive ? "button" : undefined}
-            tabIndex={interactive ? 0 : undefined}
-            aria-label={interactive ? `Interagir com o mascote ${mascot.name}` : undefined}
-            title={interactive ? "Clique para interagir com o mascote!" : undefined}
-            className={cn(
-              "group relative transition-transform duration-200",
-              interactive
-                ? "cursor-pointer hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary rounded-2xl"
-                : "cursor-default",
-              dimensions
-            )}
-          >
-            {/* Animated Mascot (Transparent WebM Video or Static PNG) */}
-            {!hasImageError && mediaSources ? (
-              shouldPlayVideo ? (
-                <video
-                  ref={videoRef}
-                  key={`mascot-video-${mascot.id}-${mediaSources.videoWebmSrc}`}
-                  src={mediaSources.videoWebmSrc}
-                  poster={mediaSources.imagePngSrc}
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
-                  preload="auto"
-                  onError={() => setVideoErrorMascotId(mascot.id)}
-                  className="h-full w-full object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.9)] filter transition-all duration-300 group-hover:drop-shadow-[0_0_25px_var(--theme-primary)]"
-                />
-              ) : (
-                <Image
-                  key={`mascot-img-${mascot.id}-${mediaSources.imagePngSrc}`}
-                  src={mediaSources.imagePngSrc}
-                  alt={mascot.name}
-                  fill
-                  priority
-                  unoptimized
-                  onError={() => setImageErrorMascotId(mascot.id)}
-                  sizes="320px"
-                  className="object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.9)] filter transition-all duration-300 group-hover:drop-shadow-[0_0_22px_var(--theme-primary)]"
-                />
-              )
-            ) : (
-              <div className="flex h-full w-full items-center justify-center rounded-2xl border border-theme bg-theme-card p-3 text-theme-primary shadow-[0_0_20px_var(--theme-glow)]">
-                <Sparkles className="h-10 w-10 animate-pulse motion-reduce:animate-none text-theme-primary" />
-              </div>
-            )}
-          </div>
+          {interactive ? (
+            <button
+              type="button"
+              onClick={handlePoke}
+              aria-label={`Interagir com o mascote ${mascot.name}`}
+              title="Clique para interagir com o mascote!"
+              className={cn(
+                "no-theme group relative border-0 bg-transparent p-0 transition-transform duration-200 cursor-pointer hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary rounded-2xl",
+                dimensions
+              )}
+            >
+              {mascotVisual}
+            </button>
+          ) : (
+            <div className={cn("group relative cursor-default", dimensions)}>
+              {mascotVisual}
+            </div>
+          )}
         </div>
 
         {/* 4. Ambient Neon Radial Glow Base (100% borderless, NO black line!) */}
@@ -456,9 +455,9 @@ export function GuildMascotCompanion({
             background: `radial-gradient(ellipse at center, ${theme.glowColor} 0%, transparent 70%)`,
           }}
           className={cn(
-            "mx-auto rounded-full blur-sm pointer-events-none transition-all duration-300 opacity-70",
+            "mx-auto rounded-full blur-sm pointer-events-none transition-opacity duration-300 opacity-70",
             size === "sm" ? "h-2 w-14 mt-1" : size === "md" ? "h-2.5 w-24 mt-1.5" : size === "lg" ? "h-3 w-32 mt-2" : "h-3.5 w-40 mt-2.5",
-            animated ? "animate-mascot-shadow" : ""
+            shouldAnimateMotion ? "animate-mascot-shadow" : ""
           )}
         />
       </div>

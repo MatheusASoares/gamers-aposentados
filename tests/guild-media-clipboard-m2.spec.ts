@@ -137,8 +137,10 @@ test.describe("M2 — Vídeo/motion do mascote, clipboard seguro e select-none",
 
         const wardrobeMascotMatch = wardrobe.match(/<GuildMascotCompanion[\s\S]*?\/>/);
         expect(wardrobeMascotMatch, "GuildMascotCompanion no armário não encontrado").not.toBeNull();
-        expect(wardrobeMascotMatch?.[0]).toContain("animated={true}");
-        expect(wardrobeMascotMatch?.[0]).not.toContain("animated={false}");
+        expect(wardrobeMascotMatch?.[0]).toContain("animated={false}");
+        expect(wardrobeMascotMatch?.[0]).not.toContain("animated={true}");
+        expect(content).toContain("animated = true");
+        expect(content).toContain("const shouldPlayVideo = Boolean(animated && !hasVideoError && mediaSources);");
     });
 
     test("pickRandomMascotPhrase sorteia aleatoriamente sem repetir a frase anterior", () => {

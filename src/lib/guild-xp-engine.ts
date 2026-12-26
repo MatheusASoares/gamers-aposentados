@@ -73,6 +73,10 @@ export function getGuildLevelProgress(
   currentLevelXP: number;
   nextLevelXP: number;
   progressPercentage: number;
+  currentLevelBaseXP: number;
+  xpInCurrentLevel: number;
+  xpNeededForNext: number;
+  isMaxLevel: boolean;
 } {
   const safeXP = Number.isFinite(xpPoints) ? Math.max(0, xpPoints) : 0;
   const safeLevel = Number.isFinite(level)
@@ -87,6 +91,10 @@ export function getGuildLevelProgress(
       currentLevelXP: safeXP,
       nextLevelXP: maxThreshold,
       progressPercentage: 100,
+      currentLevelBaseXP: maxThreshold,
+      xpInCurrentLevel: 0,
+      xpNeededForNext: 0,
+      isMaxLevel: true,
     };
   }
 
@@ -105,6 +113,10 @@ export function getGuildLevelProgress(
     currentLevelXP: safeXP,
     nextLevelXP: nextLevelBaseXP,
     progressPercentage,
+    currentLevelBaseXP,
+    xpInCurrentLevel,
+    xpNeededForNext,
+    isMaxLevel: false,
   };
 }
 

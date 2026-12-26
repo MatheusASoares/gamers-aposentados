@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Image from "next/image";
 import { cn } from "@/lib/utils";
 
@@ -36,6 +37,9 @@ export function UserAvatar({
   size = "md",
   className,
 }: UserAvatarProps) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showImage = Boolean(src && failedSrc !== src);
+
   const initials = name
     ? name
         .split(" ")
@@ -57,12 +61,13 @@ export function UserAvatar({
           cssFrameClass
         )}
       >
-        {src ? (
+        {showImage && src ? (
           <Image
             src={src}
             alt={name || "Avatar"}
             fill
             sizes="(max-width: 768px) 64px, 96px"
+            onError={() => setFailedSrc(src)}
             className="rounded-full object-cover"
           />
         ) : (
