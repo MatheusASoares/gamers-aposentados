@@ -29,7 +29,7 @@ test.describe("Notice Board Multi-user and Lazy Initialization Tests", () => {
         const userA = await prisma.user.create({
             data: {
                 username: `user_a_${suffix}`,
-                email: `usera_${suffix}@test.com`,
+                email: `usera_${suffix}@e2e.local`,
             },
         });
         userAId = userA.id;
@@ -37,7 +37,7 @@ test.describe("Notice Board Multi-user and Lazy Initialization Tests", () => {
         const userB = await prisma.user.create({
             data: {
                 username: `user_b_${suffix}`,
-                email: `userb_${suffix}@test.com`,
+                email: `userb_${suffix}@e2e.local`,
             },
         });
         userBId = userB.id;

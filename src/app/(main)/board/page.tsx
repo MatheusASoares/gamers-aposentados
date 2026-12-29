@@ -1,9 +1,9 @@
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 import { redirect } from "next/navigation";
-import { isRandomizerPlayer } from "@/lib/randomizer-players";
+import { isGuildMaster } from "@/lib/permissions";
 import { NoticeBoardMuralClient } from "@/components/contracts/NoticeBoardMuralClient";
-import { ensureUserContractProgress } from "@/app/lib/notice-board-actions";
+import { ensureUserContractProgress } from "@/services/notice-board-progression";
 
 import { getActiveGuild } from "@/app/lib/guild-actions";
 import { buildProgressQuestTypeWhere } from "@/lib/quest-validation";
@@ -15,31 +15,38 @@ export default async function ContractsPage() {
     }
 
     const userId = session.user.id;
-    const userEmail = session.user.email || "";
-    const activeGuild = await getActiveGuild();
-    const isFounderPlayer = isRandomizerPlayer(userEmail);
-    const isPlayer = isFounderPlayer || (activeGuild?.members.some((m) => m.userId === userId) ?? false);
-    const canClearContracts = isFounderPlayer;
+    const [currentUser, activeGuild, userActiveMainProgress, userActiveSideProgress] =
+        await Promise.all([
+            prisma.user.findUnique({
+                where: { id: userId },
+                select: { id: true, role: true },
+            }),
+            getActiveGuild(),
+            prisma.gameProgress.findFirst({
+                where: {
+                    user_id: userId,
+                    status: "ACTIVE",
+                    ...buildProgressQuestTypeWhere("MAIN_QUEST"),
+                },
+                include: { game: true },
+            }),
+            prisma.gameProgress.findFirst({
+                where: {
+                    user_id: userId,
+                    status: "ACTIVE",
+                    ...buildProgressQuestTypeWhere("SIDE_QUEST"),
+                },
+                include: { game: true },
+            }),
+        ]);
 
-    // 1. Buscar se o usuário logado possui uma quest ativa (status === "ACTIVE") na categoria (ex: retomada de quest dropada)
-    const [userActiveMainProgress, userActiveSideProgress] = await Promise.all([
-        prisma.gameProgress.findFirst({
-            where: {
-                user_id: userId,
-                status: "ACTIVE",
-                ...buildProgressQuestTypeWhere("MAIN_QUEST"),
-            },
-            include: { game: true },
-        }),
-        prisma.gameProgress.findFirst({
-            where: {
-                user_id: userId,
-                status: "ACTIVE",
-                ...buildProgressQuestTypeWhere("SIDE_QUEST"),
-            },
-            include: { game: true },
-        }),
-    ]);
+    const isGlobalGuildMaster = isGuildMaster(currentUser);
+    const isActiveGuildMember = activeGuild?.members.some((m) => m.userId === userId) ?? false;
+    const isPlayer =
+        isGlobalGuildMaster ||
+        isActiveGuildMember ||
+        Boolean(userActiveMainProgress || userActiveSideProgress);
+    const canClearContracts = isGlobalGuildMaster || activeGuild?.myRole === "LEADER";
 
     // 2. Buscar os pools mais recentes ativos como fallback se o usuário não tiver quest ativa
     const [latestMainPool, latestSidePool] = await Promise.all([
@@ -69,20 +76,13 @@ export default async function ContractsPage() {
 
     const activeMainGame = userActiveMainProgress?.game || latestMainPool?.winner_game || null;
     const activeSideGame = userActiveSideProgress?.game || latestSidePool?.winner_game || null;
+    const showSideQuest =
+        activeGuild?.questMode !== "ONLY_MAIN" || Boolean(activeSideGame);
 
-    // Função auxiliar para buscar contratos com o progresso do usuário logado
+    // Sincroniza e busca contratos em uma única leitura (sem query duplicada no SSR)
     const fetchContractsForGame = async (gameId: string | undefined) => {
-        if (!gameId) return null;
-        await ensureUserContractProgress(userId, gameId);
-        return prisma.campaignContract.findMany({
-            where: { game_id: gameId },
-            orderBy: { sequence_order: "asc" },
-            include: {
-                user_progresses: {
-                    where: { user_id: userId },
-                },
-            },
-        });
+        if (!gameId) return [];
+        return ensureUserContractProgress(userId, gameId);
     };
 
     const [mainContracts, sideContracts] = await Promise.all([
@@ -97,8 +97,9 @@ export default async function ContractsPage() {
             currentUserId={userId}
             mainGame={activeMainGame}
             sideGame={activeSideGame}
-            mainContracts={mainContracts ?? []}
-            sideContracts={sideContracts ?? []}
+            mainContracts={mainContracts}
+            sideContracts={sideContracts}
+            showSideQuest={showSideQuest}
         />
     );
 }

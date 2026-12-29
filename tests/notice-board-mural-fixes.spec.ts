@@ -111,7 +111,13 @@ test.describe("Notice Board — Regressão E2E (Barra, Auto-Scroll Selector, Bad
     let createdGuildIds: string[] = [];
     let createdGameIds: string[] = [];
 
-    const setupScenario = async (email: string, username: string) => {
+    const setupScenario = async (params: {
+        email: string;
+        username: string;
+        userRole?: "MEMBER" | "GUILD_MASTER";
+        guildRole?: "MEMBER" | "LEADER";
+    }) => {
+        const { email, username, userRole = "MEMBER", guildRole = "MEMBER" } = params;
         const passwordHash = await bcrypt.hash("testpass123", 10);
         const user = await prisma.user.create({
             data: {
@@ -119,7 +125,7 @@ test.describe("Notice Board — Regressão E2E (Barra, Auto-Scroll Selector, Bad
                 username,
                 name: username,
                 password: passwordHash,
-                role: "MEMBER",
+                role: userRole,
             },
         });
         createdUserIds.push(user.id);
@@ -134,7 +140,7 @@ test.describe("Notice Board — Regressão E2E (Barra, Auto-Scroll Selector, Bad
                 members: {
                     create: {
                         user_id: user.id,
-                        role: "MEMBER",
+                        role: guildRole,
                         is_active: true,
                     },
                 },
@@ -227,19 +233,22 @@ test.describe("Notice Board — Regressão E2E (Barra, Auto-Scroll Selector, Bad
         createdGameIds = [];
     });
 
-    test("Membro comum vê 50% cumulativo, badges sem '+', data-active-card='true' e NÃO vê Clear Contracts", async ({ page }) => {
+    test("Membro comum vê 50% cumulativo, badges sem '+', data-active-card='true' e NÃO vê Clear Contracts", async ({
+        page,
+    }) => {
         const suffix = Date.now();
-        // E-mail fora de @test.com e da lista de fundadores => isRandomizerPlayer === false
-        const email = `member_nb_${suffix}@example.com`;
+        const email = `member_nb_${suffix}@e2e.local`;
         const username = `member_nb_${suffix}`;
 
-        await setupScenario(email, username);
+        await setupScenario({ email, username, userRole: "MEMBER", guildRole: "MEMBER" });
 
         await page.goto("/login", { waitUntil: "load" });
-        await page.getByLabel("Email").fill(email);
-        await page.getByLabel("Password").fill("testpass123");
-        await page.getByRole("button", { name: "Log in" }).click();
-        await page.waitForURL((url) => !url.pathname.includes("/login"), { timeout: 15000 });
+        await page.getByLabel("E-mail").fill(email);
+        await page.getByLabel("Senha").fill("testpass123");
+        await page.getByRole("button", { name: "Entrar" }).click();
+        await expect(page.getByRole("link", { name: "Notice Board" })).toBeVisible({
+            timeout: 15000,
+        });
 
         await page.goto("/board", { waitUntil: "load" });
 
@@ -265,19 +274,46 @@ test.describe("Notice Board — Regressão E2E (Barra, Auto-Scroll Selector, Bad
         await expect(page.getByRole("button", { name: /Clear Contracts/i })).toHaveCount(0);
     });
 
-    test("Guild Master / Fundador vê o botão Clear Contracts no mural", async ({ page }) => {
+    test("UserRole.GUILD_MASTER vê o botão Clear Contracts no mural sem depender de @test.com", async ({
+        page,
+    }) => {
         const suffix = Date.now();
-        // Em ambiente local/test, @test.com é autorizado por isRandomizerPlayer
-        const email = `gm_nb_${suffix}@test.com`;
+        const email = `gm_nb_${suffix}@e2e.local`;
         const username = `gm_nb_${suffix}`;
 
-        await setupScenario(email, username);
+        await setupScenario({ email, username, userRole: "GUILD_MASTER", guildRole: "MEMBER" });
 
         await page.goto("/login", { waitUntil: "load" });
-        await page.getByLabel("Email").fill(email);
-        await page.getByLabel("Password").fill("testpass123");
-        await page.getByRole("button", { name: "Log in" }).click();
-        await page.waitForURL((url) => !url.pathname.includes("/login"), { timeout: 15000 });
+        await page.getByLabel("E-mail").fill(email);
+        await page.getByLabel("Senha").fill("testpass123");
+        await page.getByRole("button", { name: "Entrar" }).click();
+        await expect(page.getByRole("link", { name: "Notice Board" })).toBeVisible({
+            timeout: 15000,
+        });
+
+        await page.goto("/board", { waitUntil: "load" });
+
+        await expect(page.getByRole("button", { name: /Clear Contracts/i })).toBeVisible({
+            timeout: 15000,
+        });
+    });
+
+    test("GuildRole.LEADER da guilda ativa vê o botão Clear Contracts no mural sem depender de @test.com", async ({
+        page,
+    }) => {
+        const suffix = Date.now();
+        const email = `leader_nb_${suffix}@e2e.local`;
+        const username = `leader_nb_${suffix}`;
+
+        await setupScenario({ email, username, userRole: "MEMBER", guildRole: "LEADER" });
+
+        await page.goto("/login", { waitUntil: "load" });
+        await page.getByLabel("E-mail").fill(email);
+        await page.getByLabel("Senha").fill("testpass123");
+        await page.getByRole("button", { name: "Entrar" }).click();
+        await expect(page.getByRole("link", { name: "Notice Board" })).toBeVisible({
+            timeout: 15000,
+        });
 
         await page.goto("/board", { waitUntil: "load" });
 

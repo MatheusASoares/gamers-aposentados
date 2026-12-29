@@ -272,7 +272,7 @@ enum ContractStatus {
   LOCKED
   AVAILABLE
   COMPLETED
-  FAILED
+  FAILED // Legado reservado (sem uso ativo em M4; mantido por retrocompatibilidade — B1-1 A)
 }
 
 model CampaignContract {
@@ -284,7 +284,7 @@ model CampaignContract {
   sequence_order      Int // Ordem sequencial iniciando em 1
   title               String
   objective           String @db.Text
-  daily_atomic_quest  String @db.Text
+  daily_atomic_quest  String @db.Text // Legado reservado (sempre "" em M4; mantido por retrocompatibilidade — B1-1 A)
   progress_percentage Int // Porcentagem acumulada de progresso do jogo ao concluir este contrato (ex: 12, 25, 100)
 
   user_progresses CampaignContractProgress[]
@@ -309,6 +309,8 @@ model CampaignContractProgress {
   updated_at DateTime @updatedAt
 
   @@unique([user_id, contract_id])
+  @@index([contract_id])
+  @@index([user_id, status])
   @@map("campaign_contract_progress")
 }
 

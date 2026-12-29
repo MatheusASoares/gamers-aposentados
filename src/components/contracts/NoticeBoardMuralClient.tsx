@@ -1,11 +1,32 @@
 "use client";
 
-import { useTransition, useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { CampaignContract, CampaignContractProgress, Game } from "@prisma/client";
-import { Scroll, Lock, CheckCircle2, Swords, Loader2, Compass, RotateCcw, Sparkles, Zap } from "lucide-react";
-import { generateNoticeBoardAction, generateManualNoticeBoardAction, completeContractAction, uncompleteContractAction, clearNoticeBoardAction } from "@/app/lib/notice-board-actions";
+import {
+    Scroll,
+    Lock,
+    CheckCircle2,
+    Swords,
+    Loader2,
+    Compass,
+    RotateCcw,
+    Sparkles,
+    Zap,
+    ChevronLeft,
+    ChevronRight,
+    AlertTriangle,
+    X,
+} from "lucide-react";
+import {
+    generateNoticeBoardAction,
+    generateManualNoticeBoardAction,
+    completeContractAction,
+    uncompleteContractAction,
+    clearNoticeBoardAction,
+} from "@/app/lib/notice-board-actions";
 import { calculateCampaignProgressPercentage } from "@/lib/notice-board-utils";
+import type { NoticeBoardActionResult } from "@/lib/notice-board-validation";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ThemedProgressBar } from "@/components/ui/themed-progress-bar";
@@ -18,43 +39,75 @@ import {
     DialogFooter,
 } from "@/components/ui/dialog";
 
+const DRAG_DEADZONE_PX = 6;
+
+function getPreferredScrollBehavior(): ScrollBehavior {
+    if (
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ) {
+        return "auto";
+    }
+    return "smooth";
+}
+
 function useDragScroll() {
     const ref = useRef<HTMLDivElement>(null);
+    const pointerDownRef = useRef(false);
+    const startXRef = useRef(0);
+    const scrollLeftRef = useRef(0);
+    const didDragRef = useRef(false);
     const [isDragging, setIsDragging] = useState(false);
-    const [startX, setStartX] = useState(0);
-    const [scrollLeft, setScrollLeft] = useState(0);
 
-    const onMouseDown = (e: React.MouseEvent) => {
-        if (!ref.current) return;
-        setIsDragging(true);
-        setStartX(e.clientX - ref.current.offsetLeft);
-        setScrollLeft(ref.current.scrollLeft);
+    const onMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+        if (!ref.current || e.button !== 0) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest("button, a, input, textarea, select, [role='button']")) {
+            return;
+        }
+        pointerDownRef.current = true;
+        didDragRef.current = false;
+        startXRef.current = e.clientX;
+        scrollLeftRef.current = ref.current.scrollLeft;
     };
 
-    const onMouseLeave = () => {
+    const endDrag = () => {
+        pointerDownRef.current = false;
         setIsDragging(false);
     };
 
-    const onMouseUp = () => {
-        setIsDragging(false);
-    };
-
-    const onMouseMove = (e: React.MouseEvent) => {
-        if (!isDragging || !ref.current) return;
+    const onMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+        if (!pointerDownRef.current || !ref.current) return;
+        const delta = e.clientX - startXRef.current;
+        if (!didDragRef.current) {
+            if (Math.abs(delta) <= DRAG_DEADZONE_PX) {
+                return;
+            }
+            didDragRef.current = true;
+            setIsDragging(true);
+        }
         e.preventDefault();
-        const x = e.clientX - ref.current.offsetLeft;
-        const walk = (x - startX) * 1.5;
-        ref.current.scrollLeft = scrollLeft - walk;
+        const walk = delta * 1.5;
+        ref.current.scrollLeft = scrollLeftRef.current - walk;
+    };
+
+    const onClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+        if (didDragRef.current) {
+            e.preventDefault();
+            e.stopPropagation();
+            didDragRef.current = false;
+        }
     };
 
     return {
         ref,
+        isDragging,
         props: {
             onMouseDown,
-            onMouseLeave,
-            onMouseUp,
+            onMouseLeave: endDrag,
+            onMouseUp: endDrag,
             onMouseMove,
-            className: "cursor-grab active:cursor-grabbing select-none",
+            onClickCapture,
         },
     };
 }
@@ -71,6 +124,637 @@ interface NoticeBoardMuralClientProps {
     sideGame: Game | null;
     mainContracts: ContractWithProgress[];
     sideContracts: ContractWithProgress[];
+    showSideQuest?: boolean;
+}
+
+type FeedbackState =
+    | {
+          type: "error";
+          message: string;
+          retry?: () => void;
+      }
+    | {
+          type: "success";
+          message: string;
+      }
+    | null;
+
+function resolveUserProgress(contract: ContractWithProgress, currentUserId?: string) {
+    if (!contract.user_progresses || contract.user_progresses.length === 0) return undefined;
+    if (currentUserId) {
+        const found = contract.user_progresses.find((p) => p.user_id === currentUserId);
+        if (found) return found;
+    }
+    return contract.user_progresses[0];
+}
+
+function centerActiveCard(ref: React.RefObject<HTMLDivElement | null>) {
+    if (!ref.current) return;
+    const container = ref.current;
+    const activeCard = container.querySelector('[data-active-card="true"]') as HTMLElement | null;
+
+    if (activeCard) {
+        const containerWidth = container.clientWidth;
+        const cardLeft = activeCard.offsetLeft;
+        const cardWidth = activeCard.clientWidth;
+
+        const scrollTarget = cardLeft - containerWidth / 2 + cardWidth / 2;
+        container.scrollTo({
+            left: Math.max(0, scrollTarget),
+            behavior: getPreferredScrollBehavior(),
+        });
+    }
+}
+
+interface ContractLaneProps {
+    icon: React.ReactNode;
+    game: Game | null;
+    contracts: ContractWithProgress[];
+    badgeText: string;
+    isMainQuest: boolean;
+    isPlayer: boolean;
+    canClearContracts: boolean;
+    pendingActionKey: string | null;
+    currentUserId?: string;
+    onGenerateBoard: (gameId: string) => void;
+    onClearBoard: (gameId: string) => void;
+    onCompleteContract: (progressId: string) => void;
+    onUncompleteContract: (progressId: string) => void;
+}
+
+function ContractLane({
+    icon,
+    game,
+    contracts,
+    badgeText,
+    isMainQuest,
+    isPlayer,
+    canClearContracts,
+    pendingActionKey,
+    currentUserId,
+    onGenerateBoard,
+    onClearBoard,
+    onCompleteContract,
+    onUncompleteContract,
+}: ContractLaneProps) {
+    const {
+        ref: dragRef,
+        isDragging,
+        props: { onMouseDown, onMouseLeave, onMouseUp, onMouseMove, onClickCapture },
+    } = useDragScroll();
+    const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
+    const isCarousel = contracts.length > 4;
+
+    const initialActiveIndex = useMemo(() => {
+        const idx = contracts.findIndex(
+            (c) => resolveUserProgress(c, currentUserId)?.status === "AVAILABLE",
+        );
+        return idx >= 0 ? idx : 0;
+    }, [contracts, currentUserId]);
+
+    const [activeIndex, setActiveIndex] = useState(initialActiveIndex);
+
+    useEffect(() => {
+        setActiveIndex(initialActiveIndex);
+    }, [initialActiveIndex]);
+
+    useEffect(() => {
+        const timeout = setTimeout(() => {
+            if (isCarousel || (typeof window !== "undefined" && window.innerWidth < 1024)) {
+                centerActiveCard(dragRef);
+            }
+        }, 300);
+
+        return () => clearTimeout(timeout);
+    }, [contracts, dragRef, isCarousel]);
+
+    const lastCompletedContractId = useMemo(() => {
+        let bestOrder = -1;
+        let bestId: string | null = null;
+        for (const c of contracts) {
+            if (
+                resolveUserProgress(c, currentUserId)?.status === "COMPLETED" &&
+                c.sequence_order > bestOrder
+            ) {
+                bestOrder = c.sequence_order;
+                bestId = c.id;
+            }
+        }
+        return bestId;
+    }, [contracts, currentUserId]);
+
+    const scrollToIndex = (index: number) => {
+        const clamped = Math.max(0, Math.min(contracts.length - 1, index));
+        setActiveIndex(clamped);
+        const card = cardRefs.current[clamped];
+        const container = dragRef.current;
+        if (card && container) {
+            const targetLeft = card.offsetLeft - container.clientWidth / 2 + card.clientWidth / 2;
+            container.scrollTo({
+                left: Math.max(0, targetLeft),
+                behavior: getPreferredScrollBehavior(),
+            });
+        }
+    };
+
+    const handleCarouselKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+        if (!isCarousel) return;
+        if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            scrollToIndex(activeIndex - 1);
+        } else if (e.key === "ArrowRight") {
+            e.preventDefault();
+            scrollToIndex(activeIndex + 1);
+        }
+    };
+
+    if (!game) {
+        return (
+            <div className="glass-card border-theme [background:var(--theme-card-bg)] flex min-h-[220px] flex-col items-center justify-center rounded-2xl [[data-theme=theme-pixel]_&]:rounded-none p-8 text-center">
+                <div className="mb-3 text-zinc-400" aria-hidden="true">
+                    {icon}
+                </div>
+                <h2 className="text-lg font-bold text-balance text-zinc-200">
+                    Nenhuma Campanha Ativa
+                </h2>
+                <p className="mt-1 max-w-sm text-sm text-zinc-400">
+                    Não há nenhum jogo definido como ativo nesta categoria no momento.
+                </p>
+            </div>
+        );
+    }
+
+    const hasContracts = contracts.length > 0;
+    const isGeneratingAi = pendingActionKey === `generate-ai:${game.id}`;
+    const isGeneratingManual = pendingActionKey === `generate-manual:${game.id}`;
+    const isGeneratingLane = isGeneratingAi || isGeneratingManual;
+    const isClearingLane = pendingActionKey === `clear:${game.id}`;
+
+    const completedContractsCount = contracts.filter(
+        (c) => resolveUserProgress(c, currentUserId)?.status === "COMPLETED",
+    ).length;
+    const totalContractsCount = contracts.length;
+    const totalCampaignPercentage = calculateCampaignProgressPercentage(contracts, currentUserId);
+
+    return (
+        <section className="space-y-4">
+            {/* Lane Header */}
+            <div className="glass-card border border-theme [background:var(--theme-card-bg)] relative flex min-h-[160px] flex-col justify-between gap-4 overflow-hidden rounded-2xl [[data-theme=theme-pixel]_&]:rounded-none p-4 sm:p-6 sm:min-h-[200px] sm:flex-row sm:items-center">
+                {/* Ambient Dual-Layer Artwork Background (Desktop & Compact Mobile) */}
+                {(game.artwork_url || game.cover_url) && (
+                    <div className="pointer-events-none absolute inset-0">
+                        <div
+                            className="pointer-events-none absolute inset-0 z-0 bg-cover bg-center opacity-[0.22] mix-blend-luminosity blur-xl filter"
+                            style={{
+                                backgroundImage: `url(${game.artwork_url || game.cover_url})`,
+                            }}
+                        />
+                        <img
+                            src={(game.artwork_url || game.cover_url) ?? undefined}
+                            alt=""
+                            aria-hidden="true"
+                            loading="lazy"
+                            decoding="async"
+                            className="pointer-events-none absolute inset-y-0 right-0 z-0 h-full w-[75%] sm:w-[55%] object-cover object-right opacity-[0.55] sm:opacity-[0.8] select-none"
+                            style={{
+                                maskImage: "linear-gradient(to right, transparent, black 35%)",
+                                WebkitMaskImage:
+                                    "linear-gradient(to right, transparent, black 35%)",
+                            }}
+                        />
+                        <div className="pointer-events-none absolute inset-0 z-0 bg-gradient-to-r from-zinc-950 via-zinc-950/90 to-zinc-950/35 sm:via-zinc-950/80 sm:to-transparent" />
+                    </div>
+                )}
+
+                <div className="relative z-10 flex items-center gap-3.5 sm:gap-5 min-w-0 flex-1">
+                    <div
+                        aria-hidden="true"
+                        className={cn(
+                            "shrink-0 rounded-2xl [[data-theme=theme-pixel]_&]:rounded-none border bg-zinc-900/90 p-2.5 sm:p-3.5",
+                            isMainQuest
+                                ? "border-amber-400/30 text-amber-400"
+                                : "[border-color:rgba(var(--theme-primary-rgb),0.4)] text-[var(--theme-title-accent)]",
+                        )}
+                    >
+                        {icon}
+                    </div>
+
+                    <div className="space-y-1 sm:space-y-2 min-w-0 flex-1">
+                        <div className="flex flex-col items-start gap-1 min-w-0">
+                            <span
+                                className={cn(
+                                    "rounded-full [[data-theme=theme-pixel]_&]:rounded-none border px-2.5 py-0.5 text-xs font-black tracking-wider uppercase",
+                                    isMainQuest
+                                        ? "border-amber-400/30 bg-amber-400/10 text-amber-400"
+                                        : "[border-color:rgba(var(--theme-primary-rgb),0.4)] [background-color:rgba(var(--theme-primary-rgb),0.12)] text-[var(--theme-title-accent)]",
+                                )}
+                            >
+                                {badgeText}
+                            </span>
+                            <h2 className="text-shadow-glow text-xl sm:text-3xl md:text-4xl font-black tracking-tight text-balance text-white uppercase line-clamp-2 break-words">
+                                {game.title}
+                            </h2>
+                        </div>
+                        {(game.platform || game.hltb_time) && (
+                            <p className="text-xs font-bold text-zinc-300 truncate">
+                                {game.platform ? `Plataforma: ${game.platform}` : ""}
+                                {game.platform && game.hltb_time ? " | " : ""}
+                                {game.hltb_time ? (
+                                    <span title="Estimativa HowLongToBeat (HLTB)">
+                                        {`Tempo médio (~${game.hltb_time}h)`}
+                                    </span>
+                                ) : null}
+                            </p>
+                        )}
+
+                        {hasContracts && (
+                            <div className="pt-2 w-full max-w-sm sm:max-w-md">
+                                <ThemedProgressBar
+                                    value={totalCampaignPercentage}
+                                    label={`Campanha: ${completedContractsCount}/${totalContractsCount} Contratos`}
+                                    size="sm"
+                                    showValue
+                                    showMilestones
+                                />
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                {/* Admin Action: Generate / Clear Board */}
+                {!hasContracts && isPlayer && (
+                    <Button
+                        type="button"
+                        disabled={isGeneratingLane}
+                        onClick={() => onGenerateBoard(game.id)}
+                        className="no-theme relative z-20 shrink-0 min-h-11 w-full sm:w-auto rounded-xl [[data-theme=theme-pixel]_&]:rounded-none bg-theme-primary text-primary-foreground border border-[var(--theme-border)] px-5 py-2.5 text-xs font-black tracking-wider uppercase shadow-[0_4px_18px_var(--theme-glow)] transition-[transform,filter,box-shadow] motion-reduce:transition-none hover:brightness-110 active:scale-[0.98] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
+                    >
+                        {isGeneratingLane ? (
+                            <Loader2
+                                aria-hidden="true"
+                                className="mr-1.5 h-4 w-4 animate-spin motion-reduce:animate-none"
+                            />
+                        ) : (
+                            <Scroll aria-hidden="true" className="mr-1.5 h-4 w-4" />
+                        )}
+                        {isGeneratingAi
+                            ? "Invocando…"
+                            : isGeneratingManual
+                              ? "Criando…"
+                              : "Summon Contracts"}
+                    </Button>
+                )}
+                {hasContracts && canClearContracts && (
+                    <Button
+                        type="button"
+                        disabled={isClearingLane}
+                        onClick={() => onClearBoard(game.id)}
+                        variant="destructive"
+                        className="no-theme relative z-20 shrink-0 min-h-11 w-full sm:w-auto rounded-xl [[data-theme=theme-pixel]_&]:rounded-none border border-red-500/40 bg-red-950/85 px-5 py-2.5 text-xs font-black tracking-wider text-red-200 uppercase transition-[transform,background-color] motion-reduce:transition-none hover:bg-red-900 active:scale-[0.98] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
+                    >
+                        {isClearingLane ? (
+                            <Loader2
+                                aria-hidden="true"
+                                className="mr-1.5 h-4 w-4 animate-spin motion-reduce:animate-none"
+                            />
+                        ) : (
+                            <Scroll aria-hidden="true" className="mr-1.5 h-4 w-4" />
+                        )}
+                        {isClearingLane ? "Limpando…" : "Clear Contracts"}
+                    </Button>
+                )}
+            </div>
+
+            {/* Contracts Shelf, AI Skeleton, or Empty State */}
+            {!hasContracts && isGeneratingLane ? (
+                <div
+                    role="status"
+                    aria-live="polite"
+                    className="space-y-4"
+                >
+                    <div className="glass-card border-theme [background:var(--theme-card-bg)] flex flex-col items-center justify-center rounded-2xl [[data-theme=theme-pixel]_&]:rounded-none p-6 text-center">
+                        <Loader2
+                            aria-hidden="true"
+                            className="mb-2 h-7 w-7 animate-spin motion-reduce:animate-none text-[var(--theme-title-accent)]"
+                        />
+                        <h3 className="text-sm sm:text-base font-black tracking-wider text-balance text-white uppercase">
+                            {isGeneratingAi
+                                ? "Invocando contratos com IA…"
+                                : "Criando trilha clássica…"}
+                        </h3>
+                        <p className="mt-1 max-w-md text-xs text-zinc-300">
+                            {isGeneratingAi
+                                ? "Consultando a campanha para gerar capítulos e desafios. Isso pode levar alguns segundos."
+                                : "Montando os 4 marcos balanceados da campanha."}
+                        </p>
+                    </div>
+                    <div
+                        aria-hidden="true"
+                        className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+                    >
+                        {[1, 2, 3, 4].map((slot) => (
+                            <div
+                                key={slot}
+                                className="glass-card border-theme [background:var(--theme-card-bg)] flex min-h-[210px] flex-col justify-between rounded-lg [[data-theme=theme-pixel]_&]:rounded-none p-5"
+                            >
+                                <div className="space-y-3 motion-safe:animate-pulse motion-reduce:animate-none">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div className="h-5 w-24 rounded bg-white/10 [[data-theme=theme-pixel]_&]:rounded-none" />
+                                        <div className="h-5 w-16 rounded bg-white/10 [[data-theme=theme-pixel]_&]:rounded-none" />
+                                    </div>
+                                    <div className="h-5 w-3/4 rounded bg-white/10 [[data-theme=theme-pixel]_&]:rounded-none" />
+                                    <div className="space-y-2 pt-2">
+                                        <div className="h-3.5 w-full rounded bg-white/10 [[data-theme=theme-pixel]_&]:rounded-none" />
+                                        <div className="h-3.5 w-5/6 rounded bg-white/10 [[data-theme=theme-pixel]_&]:rounded-none" />
+                                        <div className="h-3.5 w-2/3 rounded bg-white/10 [[data-theme=theme-pixel]_&]:rounded-none" />
+                                    </div>
+                                </div>
+                                <div className="mt-6 h-11 w-full rounded-xl bg-white/10 [[data-theme=theme-pixel]_&]:rounded-none motion-safe:animate-pulse motion-reduce:animate-none" />
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            ) : !hasContracts ? (
+                <div className="glass-card border-theme [background:var(--theme-card-bg)] flex min-h-[180px] flex-col items-center justify-center rounded-2xl [[data-theme=theme-pixel]_&]:rounded-none p-8 text-center">
+                    <Scroll className="mb-2 h-8 w-8 text-zinc-500" aria-hidden="true" />
+                    <h3 className="text-sm font-black tracking-widest text-balance text-zinc-300 uppercase">
+                        Board is Empty
+                    </h3>
+                    <p className="mt-1 max-w-sm text-xs leading-relaxed text-zinc-400">
+                        {isPlayer
+                            ? "Nenhum contrato foi publicado para este jogo ainda. Clique em Summon Contracts acima para criar a trilha."
+                            : "Aguardando os líderes da guilda publicarem os contratos desta campanha."}
+                    </p>
+                </div>
+            ) : (
+                <div className="space-y-3">
+                    {/* Accessible Desktop Carousel Controls (> 4 contracts) */}
+                    {isCarousel && (
+                        <div className="hidden lg:flex items-center justify-between gap-3">
+                            <p className="text-sm font-black tabular-nums text-zinc-200">
+                                Contrato {activeIndex + 1} de {contracts.length}
+                            </p>
+                            <div className="flex items-center gap-2">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={activeIndex <= 0}
+                                    onClick={() => scrollToIndex(activeIndex - 1)}
+                                    className="no-theme min-h-11 rounded-xl [[data-theme=theme-pixel]_&]:rounded-none border border-[var(--theme-border)] [background:var(--theme-card-bg)] px-3.5 text-xs font-bold tracking-wider text-zinc-100 uppercase transition-colors motion-reduce:transition-none hover:brightness-110 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)]"
+                                >
+                                    <ChevronLeft className="mr-1 h-4 w-4" aria-hidden="true" />
+                                    Anterior
+                                </Button>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={activeIndex >= contracts.length - 1}
+                                    onClick={() => scrollToIndex(activeIndex + 1)}
+                                    className="no-theme min-h-11 rounded-xl [[data-theme=theme-pixel]_&]:rounded-none border border-[var(--theme-border)] [background:var(--theme-card-bg)] px-3.5 text-xs font-bold tracking-wider text-zinc-100 uppercase transition-colors motion-reduce:transition-none hover:brightness-110 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)]"
+                                >
+                                    Próximo
+                                    <ChevronRight className="ml-1 h-4 w-4" aria-hidden="true" />
+                                </Button>
+                            </div>
+                        </div>
+                    )}
+
+                    <div
+                        ref={dragRef}
+                        role={isCarousel ? "region" : undefined}
+                        aria-roledescription={isCarousel ? "carousel" : undefined}
+                        aria-label={isCarousel ? `Contratos de ${game.title}` : undefined}
+                        tabIndex={isCarousel ? 0 : undefined}
+                        onKeyDown={isCarousel ? handleCarouselKeyDown : undefined}
+                        onMouseDown={isCarousel ? onMouseDown : undefined}
+                        onMouseLeave={isCarousel ? onMouseLeave : undefined}
+                        onMouseUp={isCarousel ? onMouseUp : undefined}
+                        onMouseMove={isCarousel ? onMouseMove : undefined}
+                        onClickCapture={isCarousel ? onClickCapture : undefined}
+                        className={cn(
+                            "custom-scrollbar flex gap-4 overflow-x-auto snap-x snap-mandatory px-1 pt-1 pb-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)]",
+                            isCarousel
+                                ? cn(
+                                      "sm:gap-6 cursor-grab",
+                                      isDragging && "cursor-grabbing select-none",
+                                  )
+                                : "lg:grid lg:grid-cols-4 lg:gap-4 xl:gap-5 lg:overflow-visible lg:snap-none lg:px-0",
+                        )}
+                    >
+                        {contracts.map((contract, index) => {
+                            const progress = resolveUserProgress(contract, currentUserId);
+                            const status = progress?.status || "LOCKED";
+                            const progressId = progress?.id || "";
+
+                            const isLocked = status === "LOCKED";
+                            const isCompleted = status === "COMPLETED";
+                            const isAvailable = status === "AVAILABLE";
+                            const canUndo = isCompleted && contract.id === lastCompletedContractId;
+
+                            const isCompletingThis =
+                                Boolean(progressId) && pendingActionKey === `complete:${progressId}`;
+                            const isUncompletingThis =
+                                Boolean(progressId) &&
+                                pendingActionKey === `uncomplete:${progressId}`;
+                            const actionDisabled =
+                                !progressId || isClearingLane || isGeneratingLane;
+
+                            let cardClasses =
+                                "relative min-h-[230px] p-5 sm:p-6 rounded-lg [[data-theme=theme-pixel]_&]:rounded-none border-2 transition-[transform,box-shadow,border-color] motion-reduce:transition-none duration-300 flex flex-col justify-between overflow-hidden ";
+                            if (isCarousel) {
+                                cardClasses +=
+                                    "w-[82vw] max-w-[320px] sm:w-88 shrink-0 snap-center ";
+                            } else {
+                                cardClasses +=
+                                    "w-[82vw] max-w-[320px] shrink-0 snap-center lg:w-auto lg:max-w-none lg:min-w-0 lg:shrink ";
+                            }
+
+                            let cornerColorClass = "";
+                            if (isLocked) {
+                                cardClasses +=
+                                    "[background:var(--theme-card-bg)] border-zinc-800/90 text-zinc-300 ";
+                                cornerColorClass = "border-zinc-700";
+                            } else if (isCompleted) {
+                                cardClasses +=
+                                    "[background:var(--theme-card-bg)] border-green-500/30 text-green-400 shadow-[0_4px_16px_rgba(34,197,94,0.08)] ";
+                                cornerColorClass = "border-green-500/50";
+                            } else {
+                                cardClasses +=
+                                    "[background:var(--theme-card-bg)] border-theme-primary text-zinc-100 shadow-[0_6px_22px_var(--theme-glow)] ring-1 ring-[var(--theme-primary)]/25 ";
+                                cornerColorClass = "border-[var(--theme-primary)]";
+                            }
+
+                            return (
+                                <div
+                                    key={contract.id}
+                                    ref={(el) => {
+                                        cardRefs.current[index] = el;
+                                    }}
+                                    className={cardClasses}
+                                    data-active-card={isAvailable ? "true" : "false"}
+                                >
+                                    {/* Cyberpunk-only corner brackets & subtle grid */}
+                                    <div
+                                        aria-hidden="true"
+                                        className={`hidden [[data-theme=cyberpunk]_&]:block [html:not([data-theme])_&]:block pointer-events-none absolute top-0 left-0 h-2.5 w-2.5 border-t-2 border-l-2 ${cornerColorClass}`}
+                                    />
+                                    <div
+                                        aria-hidden="true"
+                                        className={`hidden [[data-theme=cyberpunk]_&]:block [html:not([data-theme])_&]:block pointer-events-none absolute top-0 right-0 h-2.5 w-2.5 border-t-2 border-r-2 ${cornerColorClass}`}
+                                    />
+                                    <div
+                                        aria-hidden="true"
+                                        className={`hidden [[data-theme=cyberpunk]_&]:block [html:not([data-theme])_&]:block pointer-events-none absolute bottom-0 left-0 h-2.5 w-2.5 border-b-2 border-l-2 ${cornerColorClass}`}
+                                    />
+                                    <div
+                                        aria-hidden="true"
+                                        className={`hidden [[data-theme=cyberpunk]_&]:block [html:not([data-theme])_&]:block pointer-events-none absolute right-0 bottom-0 h-2.5 w-2.5 border-r-2 border-b-2 ${cornerColorClass}`}
+                                    />
+                                    <div
+                                        aria-hidden="true"
+                                        className="hidden [[data-theme=cyberpunk]_&]:block [html:not([data-theme])_&]:block pointer-events-none absolute inset-0 z-0 bg-[linear-gradient(to_right,#808080_1px,transparent_1px),linear-gradient(to_bottom,#808080_1px,transparent_1px)] bg-[size:14px_24px] opacity-[0.02]"
+                                    />
+
+                                    <div className="relative z-10 flex flex-1 min-w-0 flex-col gap-3">
+                                        {/* Card Header Info */}
+                                        <div className="flex items-center justify-between gap-2 min-w-0">
+                                            <span
+                                                className={cn(
+                                                    "whitespace-nowrap shrink-0 rounded-md [[data-theme=theme-pixel]_&]:rounded-none px-2 py-0.5 text-xs font-black tracking-wide",
+                                                    isCompleted
+                                                        ? "border border-green-500/30 bg-green-500/10 text-green-400"
+                                                        : isAvailable
+                                                          ? "border [border-color:rgba(var(--theme-primary-rgb),0.45)] [background-color:rgba(var(--theme-primary-rgb),0.14)] text-[var(--theme-title-accent)]"
+                                                          : "border border-zinc-700/80 bg-zinc-900/90 text-zinc-300",
+                                                )}
+                                            >
+                                                CONTRACT #{contract.sequence_order}
+                                            </span>
+                                            <span className="whitespace-nowrap text-sm font-black tabular-nums tracking-wider text-amber-400 shrink-0">
+                                                {contract.progress_percentage}% Total
+                                            </span>
+                                        </div>
+
+                                        {/* Title */}
+                                        <h3
+                                            className={cn(
+                                                "text-base font-black tracking-tight text-balance break-words",
+                                                isCompleted
+                                                    ? "text-zinc-400 line-through"
+                                                    : "text-white",
+                                            )}
+                                        >
+                                            {contract.title}
+                                        </h3>
+
+                                        {/* Objective / Locked Scrim */}
+                                        <div className="relative min-h-[104px] flex-1 min-w-0">
+                                            <div
+                                                aria-hidden={isLocked || undefined}
+                                                inert={isLocked || undefined}
+                                                className={cn(
+                                                    "transition-opacity motion-reduce:transition-none duration-300",
+                                                    isLocked
+                                                        ? "pointer-events-none select-none opacity-25 blur-[6px]"
+                                                        : "",
+                                                )}
+                                            >
+                                                <p className="text-xs leading-relaxed font-medium text-zinc-200 break-words">
+                                                    {contract.objective}
+                                                </p>
+                                            </div>
+
+                                            {isLocked && (
+                                                <div className="absolute inset-0 flex flex-col items-center justify-center rounded-lg [[data-theme=theme-pixel]_&]:rounded-none border border-white/10 bg-zinc-950/95 px-3 py-3 text-center">
+                                                    <Lock
+                                                        aria-hidden="true"
+                                                        className="h-5 w-5 text-zinc-200"
+                                                    />
+                                                    <p className="mt-1.5 text-xs font-black tracking-widest text-zinc-100 uppercase">
+                                                        Contract Locked
+                                                    </p>
+                                                    <p className="mt-0.5 text-xs font-medium text-zinc-300">
+                                                        Conclua o contrato anterior para desbloquear
+                                                    </p>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Action Buttons */}
+                                    <div className="relative z-10 mt-auto pt-4">
+                                        {isCompleted && (
+                                            <div className="flex flex-col gap-2">
+                                                <div className="flex items-center justify-center gap-2 py-1 text-xs font-black tracking-wider text-green-400 uppercase">
+                                                    <CheckCircle2
+                                                        className="h-4 w-4"
+                                                        aria-hidden="true"
+                                                    />
+                                                    Contract Completed!
+                                                </div>
+                                                {canUndo && (
+                                                    <Button
+                                                        type="button"
+                                                        disabled={
+                                                            actionDisabled || isUncompletingThis
+                                                        }
+                                                        onClick={() =>
+                                                            onUncompleteContract(progressId)
+                                                        }
+                                                        variant="outline"
+                                                        className="no-theme min-h-11 w-full rounded-xl [[data-theme=theme-pixel]_&]:rounded-none border border-white/15 bg-transparent text-xs font-bold tracking-wider text-zinc-300 uppercase transition-colors motion-reduce:transition-none hover:border-white/30 hover:bg-white/5 hover:text-white disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)]"
+                                                    >
+                                                        {isUncompletingThis ? (
+                                                            <Loader2
+                                                                aria-hidden="true"
+                                                                className="mr-1.5 h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
+                                                            />
+                                                        ) : (
+                                                            <RotateCcw
+                                                                aria-hidden="true"
+                                                                className="mr-1.5 h-3.5 w-3.5"
+                                                            />
+                                                        )}
+                                                        {isUncompletingThis
+                                                            ? "Desfazendo…"
+                                                            : "Desfazer Compleção"}
+                                                    </Button>
+                                                )}
+                                            </div>
+                                        )}
+
+                                        {isAvailable && (
+                                            <Button
+                                                type="button"
+                                                disabled={actionDisabled || isCompletingThis}
+                                                onClick={() => onCompleteContract(progressId)}
+                                                className="no-theme min-h-12 w-full rounded-xl [[data-theme=theme-pixel]_&]:rounded-none bg-theme-primary text-primary-foreground px-3 py-3 text-xs xl:text-sm font-black tracking-wider uppercase shadow-[0_4px_18px_var(--theme-glow)] transition-[transform,filter,box-shadow] motion-reduce:transition-none hover:brightness-110 active:scale-[0.99] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
+                                            >
+                                                {isCompletingThis ? (
+                                                    <Loader2
+                                                        aria-hidden="true"
+                                                        className="mr-1.5 h-4 w-4 animate-spin motion-reduce:animate-none"
+                                                    />
+                                                ) : (
+                                                    <CheckCircle2
+                                                        aria-hidden="true"
+                                                        className="mr-1.5 h-4 w-4"
+                                                    />
+                                                )}
+                                                {isCompletingThis
+                                                    ? "Concluindo…"
+                                                    : "Complete Contract"}
+                                            </Button>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+        </section>
+    );
 }
 
 export function NoticeBoardMuralClient({
@@ -81,84 +765,138 @@ export function NoticeBoardMuralClient({
     sideGame,
     mainContracts,
     sideContracts,
+    showSideQuest = true,
 }: NoticeBoardMuralClientProps) {
     const router = useRouter();
-    const [isPending, startTransition] = useTransition();
+    const [pendingActionKey, setPendingActionKey] = useState<string | null>(null);
+    const [feedback, setFeedback] = useState<FeedbackState>(null);
     const [isConfirmOpen, setIsConfirmOpen] = useState(false);
     const [isClearConfirmOpen, setIsClearConfirmOpen] = useState(false);
     const [targetGameId, setTargetGameId] = useState<string | null>(null);
 
-    const getUserProgress = (contract: ContractWithProgress) => {
-        if (!contract.user_progresses || contract.user_progresses.length === 0) return undefined;
-        if (currentUserId) {
-            const found = contract.user_progresses.find((p) => p.user_id === currentUserId);
-            if (found) return found;
-        }
-        return contract.user_progresses[0];
-    };
-
-    const mainLaneDrag = useDragScroll();
-    const sideLaneDrag = useDragScroll();
-
-    useEffect(() => {
-        // Função auxiliar para rolar horizontalmente de forma segura e centrada
-        const centerActiveCard = (ref: React.RefObject<HTMLDivElement | null>) => {
-            if (!ref.current) return;
-            const container = ref.current;
-            const activeCard = container.querySelector('[data-active-card="true"]') as HTMLElement | null;
-
-            if (activeCard) {
-                const containerWidth = container.clientWidth;
-                const cardLeft = activeCard.offsetLeft;
-                const cardWidth = activeCard.clientWidth;
-
-                const scrollTarget = cardLeft - containerWidth / 2 + cardWidth / 2;
-                container.scrollTo({
-                    left: Math.max(0, scrollTarget),
-                    behavior: "smooth",
+    const runAction = useCallback(
+        async (
+            actionKey: string,
+            action: () => Promise<NoticeBoardActionResult>,
+            options: {
+                fallbackError: string;
+                successMessage: string;
+                retry?: () => void;
+            },
+        ) => {
+            setFeedback(null);
+            setPendingActionKey(actionKey);
+            try {
+                const res = await action();
+                if (res.success) {
+                    setFeedback({ type: "success", message: options.successMessage });
+                    router.refresh();
+                } else {
+                    setFeedback({
+                        type: "error",
+                        message: res.error || options.fallbackError,
+                        retry: options.retry,
+                    });
+                }
+            } catch {
+                setFeedback({
+                    type: "error",
+                    message: options.fallbackError,
+                    retry: options.retry,
                 });
+            } finally {
+                setPendingActionKey(null);
             }
-        };
-
-        const timeout = setTimeout(() => {
-            centerActiveCard(mainLaneDrag.ref);
-            centerActiveCard(sideLaneDrag.ref);
-        }, 300);
-
-        return () => clearTimeout(timeout);
-    }, [mainContracts, sideContracts, mainLaneDrag.ref, sideLaneDrag.ref]);
+        },
+        [router],
+    );
 
     const handleGenerateBoard = (gameId: string) => {
         setTargetGameId(gameId);
         setIsConfirmOpen(true);
     };
 
+    const executeGenerateAi = useCallback(
+        (gameId: string) => {
+            void runAction(`generate-ai:${gameId}`, () => generateNoticeBoardAction(gameId), {
+                fallbackError:
+                    "Não foi possível gerar os contratos com IA. Verifique seus tokens ou tente a trilha clássica.",
+                successMessage: "Contratos gerados com IA com sucesso.",
+                retry: () => executeGenerateAi(gameId),
+            });
+        },
+        [runAction],
+    );
+
+    const executeGenerateManual = useCallback(
+        (gameId: string) => {
+            void runAction(
+                `generate-manual:${gameId}`,
+                () => generateManualNoticeBoardAction(gameId),
+                {
+                    fallbackError:
+                        "Não foi possível criar a trilha clássica agora. Tente novamente em instantes.",
+                    successMessage: "Trilha clássica criada com sucesso.",
+                    retry: () => executeGenerateManual(gameId),
+                },
+            );
+        },
+        [runAction],
+    );
+
+    const executeClearBoard = useCallback(
+        (gameId: string) => {
+            void runAction(`clear:${gameId}`, () => clearNoticeBoardAction(gameId), {
+                fallbackError:
+                    "Não foi possível limpar os contratos desta campanha. Tente novamente.",
+                successMessage: "Contratos da campanha removidos com sucesso.",
+                retry: () => executeClearBoard(gameId),
+            });
+        },
+        [runAction],
+    );
+
+    const handleCompleteContract = useCallback(
+        (progressId: string) => {
+            if (!progressId) return;
+            void runAction(`complete:${progressId}`, () => completeContractAction(progressId), {
+                fallbackError: "Não foi possível concluir este contrato. Tente novamente.",
+                successMessage: "Contrato concluído com sucesso.",
+                retry: () => handleCompleteContract(progressId),
+            });
+        },
+        [runAction],
+    );
+
+    const handleUncompleteContract = useCallback(
+        (progressId: string) => {
+            if (!progressId) return;
+            void runAction(
+                `uncomplete:${progressId}`,
+                () => uncompleteContractAction(progressId),
+                {
+                    fallbackError:
+                        "Não foi possível desfazer a conclusão do contrato. Tente novamente.",
+                    successMessage: "Conclusão do contrato desfeita.",
+                    retry: () => handleUncompleteContract(progressId),
+                },
+            );
+        },
+        [runAction],
+    );
+
     const confirmGenerateBoard = () => {
         if (!targetGameId) return;
+        const gameId = targetGameId;
         setIsConfirmOpen(false);
-        startTransition(async () => {
-            const res = await generateNoticeBoardAction(targetGameId);
-            if (res.success) {
-                router.refresh();
-            } else {
-                const errorMsg = "error" in res ? res.error : "Erro ao gerar contratos.";
-                alert(errorMsg);
-            }
-        });
+        executeGenerateAi(gameId);
     };
 
     const confirmGenerateManualBoard = () => {
         if (!targetGameId) return;
+        const gameId = targetGameId;
         setIsConfirmOpen(false);
-        startTransition(async () => {
-            const res = await generateManualNoticeBoardAction(targetGameId);
-            if (res.success) {
-                router.refresh();
-            } else {
-                const errorMsg = "error" in res ? res.error : "Erro ao criar trilha manual.";
-                alert(errorMsg);
-            }
-        });
+        executeGenerateManual(gameId);
     };
 
     const handleClearBoard = (gameId: string) => {
@@ -168,449 +906,153 @@ export function NoticeBoardMuralClient({
 
     const confirmClearBoard = () => {
         if (!targetGameId) return;
+        const gameId = targetGameId;
         setIsClearConfirmOpen(false);
-        startTransition(async () => {
-            const res = await clearNoticeBoardAction(targetGameId);
-            if (res.success) {
-                router.refresh();
-            } else {
-                const errorMsg = "error" in res ? res.error : "Erro ao limpar contratos.";
-                alert(errorMsg);
-            }
-        });
-    };
-
-    const handleCompleteContract = (progressId: string) => {
-        startTransition(async () => {
-            const res = await completeContractAction(progressId);
-            if (res.success) {
-                router.refresh();
-            } else {
-                const errorMsg = "error" in res ? res.error : "Erro ao completar contrato.";
-                alert(errorMsg);
-            }
-        });
-    };
-
-    const handleUncompleteContract = (progressId: string) => {
-        startTransition(async () => {
-            const res = await uncompleteContractAction(progressId);
-            if (res.success) {
-                router.refresh();
-            } else {
-                const errorMsg = "error" in res ? res.error : "Erro ao desfazer compleção do contrato.";
-                alert(errorMsg);
-            }
-        });
-    };
-
-
-    const renderLane = (
-        title: string,
-        icon: React.ReactNode,
-        game: Game | null,
-        contracts: ContractWithProgress[],
-        badgeText: string,
-        drag: ReturnType<typeof useDragScroll>,
-    ) => {
-        if (!game) {
-            return (
-                <div className="glass-card flex min-h-[220px] flex-col items-center justify-center rounded-2xl border-white/5 bg-zinc-950/40 p-8 text-center">
-                    <div className="mb-3 text-zinc-600">{icon}</div>
-                    <h3 className="text-lg font-bold text-zinc-400">Nenhuma Campanha Ativa</h3>
-                    <p className="mt-1 max-w-sm text-sm text-zinc-500">
-                        Não há nenhum jogo definido como ativo nesta categoria no momento.
-                    </p>
-                </div>
-            );
-        }
-
-        const hasContracts = contracts.length > 0;
-        const completedContractsCount = contracts.filter((c) => getUserProgress(c)?.status === "COMPLETED").length;
-        const totalContractsCount = contracts.length;
-        const totalCampaignPercentage = calculateCampaignProgressPercentage(contracts, currentUserId);
-
-        return (
-            <div className="space-y-4">
-                {/* Lane Header */}
-                <div className="glass-card border border-theme bg-theme-card relative flex min-h-[160px] flex-col justify-between gap-4 overflow-hidden rounded-2xl p-4 sm:p-6 sm:min-h-[200px] sm:flex-row sm:items-center">
-                    {/* Ambient Dual-Layer Artwork Background */}
-                    {(game.artwork_url || game.cover_url) && (
-                        <div className="pointer-events-none absolute inset-0 hidden sm:block">
-                            {/* Layer 1: Blurred ambient background color */}
-                            <div
-                                className="pointer-events-none absolute inset-0 z-0 bg-cover bg-center opacity-[0.25] mix-blend-luminosity blur-xl filter"
-                                style={{
-                                    backgroundImage: `url(${game.artwork_url || game.cover_url})`,
-                                }}
-                            />
-                            {/* Layer 2: Crisp right-aligned artwork scaling proportionally without stretch or clipping */}
-                            <img
-                                src={(game.artwork_url || game.cover_url) ?? undefined}
-                                alt=""
-                                className="pointer-events-none absolute inset-y-0 right-0 z-0 h-full w-[55%] object-cover object-right opacity-[0.8] select-none"
-                                style={{
-                                    maskImage: "linear-gradient(to right, transparent, black 35%)",
-                                    WebkitMaskImage:
-                                        "linear-gradient(to right, transparent, black 35%)",
-                                }}
-                            />
-                            {/* Dark gradient to ensure high text contrast on the left */}
-                            <div className="pointer-events-none absolute inset-0 z-0 bg-gradient-to-r from-zinc-950 via-zinc-950/80 to-transparent" />
-                        </div>
-                    )}
-
-                    <div className="relative z-10 flex items-center gap-3.5 sm:gap-5 min-w-0 flex-1">
-                        <div
-                            className={cn(
-                                "shrink-0 rounded-2xl border border-white/5 bg-zinc-900/90 p-2.5 sm:p-3.5",
-                                badgeText === "Main Quest" ? "text-amber-400" : "text-[#bd0df2]",
-                            )}
-                        >
-                            {icon}
-                        </div>
-
-                        <div className="space-y-1 sm:space-y-2 min-w-0 flex-1">
-                            <div className="flex flex-col items-start gap-1">
-                                <span
-                                    className={cn(
-                                        "rounded-full border px-2.5 py-0.5 text-xs font-black tracking-wider uppercase",
-                                        badgeText === "Main Quest"
-                                            ? "border-amber-400/20 bg-amber-400/10 text-amber-400"
-                                            : "border-[#bd0df2]/20 bg-[#bd0df2]/10 text-[#bd0df2]",
-                                    )}
-                                >
-                                    {badgeText}
-                                </span>
-                                <h3 className="text-shadow-glow text-xl sm:text-3xl md:text-4xl font-black tracking-tight text-white uppercase line-clamp-2 break-words">
-                                    {game.title}
-                                </h3>
-                            </div>
-                            {(game.platform || game.hltb_time) && (
-                                <p className="text-[11px] sm:text-xs font-medium text-zinc-400 truncate">
-                                    {game.platform ? `Plataforma: ${game.platform}` : ""}
-                                    {game.platform && game.hltb_time ? " | " : ""}
-                                    {game.hltb_time ? `HLTB: ${game.hltb_time}h` : ""}
-                                </p>
-                            )}
-
-                            {hasContracts && (
-                                <div className="pt-2 w-full max-w-sm sm:max-w-md">
-                                    <ThemedProgressBar
-                                        value={totalCampaignPercentage}
-                                        label={`Campanha: ${completedContractsCount}/${totalContractsCount} Contratos`}
-                                        size="sm"
-                                        showValue
-                                        showMilestones
-                                    />
-                                </div>
-                            )}
-                        </div>
-                    </div>
-
-                    {/* Admin Action: Generate / Clear Board */}
-                    {!hasContracts && isPlayer && (
-                        <Button
-                            disabled={isPending}
-                            onClick={() => handleGenerateBoard(game.id)}
-                            className="relative z-20 shrink-0 h-10 w-full sm:w-auto rounded-xl bg-gradient-to-r from-[#bd0df2] to-[#d946ef] px-5 py-2.5 text-xs font-black tracking-wider text-white uppercase shadow-[0_0_20px_rgba(189,13,242,0.4)] transition-all hover:scale-[1.05] active:scale-95 disabled:opacity-50"
-                        >
-                            {isPending ? (
-                                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                            ) : (
-                                <Scroll className="mr-1.5 h-4 w-4" />
-                            )}
-                            Summon Contracts
-                        </Button>
-                    )}
-                    {hasContracts && canClearContracts && (
-                        <Button
-                            disabled={isPending}
-                            onClick={() => handleClearBoard(game.id)}
-                            variant="destructive"
-                            className="relative z-20 shrink-0 h-10 w-full sm:w-auto rounded-xl border border-red-500/30 bg-red-950/80 px-5 py-2.5 text-xs font-black tracking-wider text-red-300 uppercase transition-all hover:scale-[1.05] hover:bg-red-900 active:scale-95 disabled:opacity-50"
-                        >
-                            {isPending ? (
-                                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                            ) : (
-                                <Scroll className="mr-1.5 h-4 w-4 line-through decoration-2" />
-                            )}
-                            Clear Contracts
-                        </Button>
-                    )}
-                </div>
-
-                {/* Contracts scrollable shelf */}
-                {!hasContracts ? (
-                    <div className="glass-card flex min-h-[180px] flex-col items-center justify-center rounded-2xl border-white/5 bg-zinc-950/40 p-8 text-center">
-                        <Scroll className="mb-2 h-8 w-8 text-zinc-700" />
-                        <h4 className="text-sm font-black tracking-widest text-zinc-500 uppercase">
-                            Board is Empty
-                        </h4>
-                        <p className="mt-1 max-w-xs text-xs text-zinc-500">
-                            {isPlayer
-                                ? "No contracts have been posted for this game yet. Summon the contracts above."
-                                : "Awaiting guild commanders to post the contracts for this campaign."}
-                        </p>
-                    </div>
-                ) : (
-                    <div
-                        ref={drag.ref}
-                        onMouseDown={drag.props.onMouseDown}
-                        onMouseLeave={drag.props.onMouseLeave}
-                        onMouseUp={drag.props.onMouseUp}
-                        onMouseMove={drag.props.onMouseMove}
-                        className={`custom-scrollbar flex gap-4 sm:gap-6 overflow-x-auto snap-x snap-mandatory px-2 sm:px-1 pt-1 pb-4 ${drag.props.className}`}
-                    >
-                        {contracts.map((contract) => {
-                            const progress = getUserProgress(contract);
-                            const status = progress?.status || "LOCKED";
-                            const progressId = progress?.id || "";
-
-                            // Determine status styles
-                            const isLocked = status === "LOCKED";
-                            const isCompleted = status === "COMPLETED";
-                            const isAvailable = status === "AVAILABLE";
-
-                            let cardClasses =
-                                "relative flex-shrink-0 min-h-[210px] p-5 sm:p-6 rounded-lg border-2 transition-all duration-300 flex flex-col justify-between overflow-hidden flex w-[82vw] max-w-[320px] sm:w-96 shrink-0 snap-center ";
-                            let cornerColorClass = "";
-
-                            if (isLocked) {
-                                cardClasses +=
-                                    "bg-zinc-950/40 border-zinc-800/80 text-zinc-700 opacity-60 ";
-                                cornerColorClass = "text-zinc-800";
-                            } else if (isCompleted) {
-                                cardClasses +=
-                                    "bg-zinc-950/90 border-green-500/20 text-green-500/60 shadow-[0_0_15px_rgba(34,197,94,0.05)] ";
-                                cornerColorClass = "text-green-500/40";
-                            } else {
-                                cardClasses +=
-                                    "bg-zinc-900/95 border-theme-primary text-theme-primary shadow-[0_0_20px_var(--theme-glow)] ring-1 ring-theme-primary/20 hover:shadow-[0_0_30px_var(--theme-glow)] hover:scale-[1.01] ";
-                                cornerColorClass = "text-theme-primary";
-                            }
-
-                            return (
-                                <div
-                                    key={contract.id}
-                                    className={cardClasses}
-                                    data-active-card={isAvailable ? "true" : "false"}
-                                >
-                                    {/* Cyberpunk corner brackets */}
-                                    <div
-                                        className={`absolute top-0 left-0 h-2.5 w-2.5 border-t-2 border-l-2 ${cornerColorClass} ${isAvailable ? "cyber-pulse-glow" : ""}`}
-                                    />
-                                    <div
-                                        className={`absolute top-0 right-0 h-2.5 w-2.5 border-t-2 border-r-2 ${cornerColorClass} ${isAvailable ? "cyber-pulse-glow" : ""}`}
-                                    />
-                                    <div
-                                        className={`absolute bottom-0 left-0 h-2.5 w-2.5 border-b-2 border-l-2 ${cornerColorClass} ${isAvailable ? "cyber-pulse-glow" : ""}`}
-                                    />
-                                    <div
-                                        className={`absolute right-0 bottom-0 h-2.5 w-2.5 border-r-2 border-b-2 ${cornerColorClass} ${isAvailable ? "cyber-pulse-glow" : ""}`}
-                                    />
-
-                                    {/* Background decorative grid pattern for cyberpunk board look */}
-                                    <div className="pointer-events-none absolute inset-0 z-0 bg-[linear-gradient(to_right,#808080_1px,transparent_1px),linear-gradient(to_bottom,#808080_1px,transparent_1px)] bg-[size:14px_24px] opacity-[0.02]" />
-
-                                    <div className="relative z-10 space-y-3">
-                                        {/* Card Header Info */}
-                                        <div className="flex items-center justify-between">
-                                            <span
-                                                className={`rounded-md px-2 py-0.5 text-xs font-black ${
-                                                    isCompleted
-                                                        ? "border border-green-500/20 bg-green-500/10 text-green-500"
-                                                        : isAvailable
-                                                          ? "border border-theme-primary/30 bg-theme-primary/10 text-theme-primary"
-                                                          : "bg-zinc-900 text-zinc-600"
-                                                }`}
-                                            >
-                                                CONTRACT #{contract.sequence_order}
-                                            </span>
-                                            <span className="text-xs font-black tracking-wider text-amber-500">
-                                                {contract.progress_percentage}% Total
-                                            </span>
-                                        </div>
-
-                                        {/* Title */}
-                                        <h4
-                                            className={`text-base font-black tracking-tight ${
-                                                isCompleted
-                                                    ? "text-zinc-500 line-through"
-                                                    : "text-white"
-                                            }`}
-                                        >
-                                            {contract.title}
-                                        </h4>
-
-                                        {/* Objectives (Blurred if LOCKED to prevent spoilers) */}
-                                        <div
-                                            className={`space-y-2.5 transition-all duration-500 ${isLocked ? "pointer-events-none blur-[4.5px] select-none" : ""}`}
-                                        >
-                                            <div>
-                                                <p className="text-xs font-bold tracking-wider text-zinc-500 uppercase">
-                                                    Quest Milestone
-                                                </p>
-                                                <p className="mt-0.5 text-xs leading-relaxed font-medium text-zinc-300">
-                                                    {contract.objective}
-                                                </p>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Action Buttons & Status Overlay */}
-                                    <div className="relative z-10 mt-auto pt-4">
-                                        {isLocked && (
-                                            <div className="absolute inset-0 -top-24 flex flex-col items-center justify-center bg-transparent text-center">
-                                                <Lock className="h-8 w-8 animate-pulse text-zinc-700" />
-                                                <p className="mt-2 text-xs font-bold tracking-widest text-zinc-500 uppercase">
-                                                    Contract Locked
-                                                </p>
-                                                <p className="mt-0.5 text-xs font-bold text-zinc-600">
-                                                    Complete the previous contract to unlock
-                                                </p>
-                                            </div>
-                                        )}
-
-                                        {isCompleted && (
-                                            <div className="flex flex-col gap-2">
-                                                <div className="flex items-center justify-center gap-2 py-1.5 text-xs font-black tracking-wider text-green-400 uppercase">
-                                                    <CheckCircle2 className="h-4 w-4" />
-                                                    Contract Completed!
-                                                </div>
-                                                <Button
-                                                    disabled={isPending}
-                                                    onClick={() => handleUncompleteContract(progressId)}
-                                                    variant="outline"
-                                                    className="h-10 w-full rounded-xl border-amber-500/30 bg-amber-500/10 text-xs font-black tracking-wider text-amber-300 uppercase hover:border-amber-500/60 hover:bg-amber-500/20 hover:text-amber-200 transition-all"
-                                                >
-                                                    {isPending ? (
-                                                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin text-amber-400" />
-                                                    ) : (
-                                                        <RotateCcw className="mr-1.5 h-3.5 w-3.5 text-amber-400" />
-                                                    )}
-                                                    Desfazer Compleção
-                                                </Button>
-                                            </div>
-                                        )}
-
-                                        {isAvailable && (
-                                            <Button
-                                                disabled={isPending}
-                                                onClick={() => handleCompleteContract(progressId)}
-                                                className="h-12 w-full rounded-xl border border-green-500/20 bg-zinc-950 py-3.5 text-sm font-black tracking-widest text-green-500 uppercase shadow-[0_0_15px_rgba(34,197,94,0.05)] transition-all hover:border-green-500/40 hover:bg-green-500/10"
-                                            >
-                                                {isPending ? (
-                                                    <Loader2 className="mr-1.5 h-4.5 w-4.5 animate-spin" />
-                                                ) : (
-                                                    <CheckCircle2 className="mr-1.5 h-4 w-4" />
-                                                )}
-                                                Complete Contract
-                                            </Button>
-                                        )}
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                )}
-            </div>
-        );
+        executeClearBoard(gameId);
     };
 
     return (
         <div className="relative min-h-screen w-full overflow-x-hidden">
-            {/* Inline CSS styling for custom scrollbars and keyframe animations */}
-            <style
-                dangerouslySetInnerHTML={{
-                    __html: `
-                .custom-scrollbar::-webkit-scrollbar {
-                    height: 6px;
-                }
-                .custom-scrollbar::-webkit-scrollbar-track {
-                    background: rgba(24, 24, 27, 0.3); /* zinc-950/30 */
-                    border-radius: 9999px;
-                }
-                .custom-scrollbar::-webkit-scrollbar-thumb {
-                    background: #27272a; /* zinc-800 */
-                    border-radius: 9999px;
-                    border: 1px solid rgba(255, 255, 255, 0.05);
-                }
-                .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-                    background: #bd0df2; /* purple neon */
-                    box-shadow: 0 0 10px rgba(189, 13, 242, 0.5);
-                }
-                
-                @keyframes cyberpunk-pulse {
-                    0%, 100% { 
-                        opacity: 0.6; 
-                        filter: drop-shadow(0 0 2px #bd0df2); 
-                    }
-                    50% { 
-                        opacity: 1; 
-                        filter: drop-shadow(0 0 8px #bd0df2); 
-                    }
-                }
-                .cyber-pulse-glow {
-                    animation: cyberpunk-pulse 2s infinite ease-in-out;
-                }
-            `,
-                }}
-            />
-
             {/* Background effects */}
             <div className="absolute inset-0 z-0 bg-gradient-to-b from-transparent via-black/30 to-black/50" />
             <div className="pointer-events-none absolute inset-0 z-0 bg-[url('/noise.svg')] opacity-[0.03] mix-blend-overlay" />
 
-            <div className="relative z-10 mx-auto flex w-full max-w-[1920px] flex-col gap-6 sm:gap-12 px-2 sm:px-6 py-4 sm:py-8 md:px-8 lg:px-12 lg:py-12">
+            <div className="relative z-10 mx-auto flex w-full max-w-[1920px] flex-col gap-6 sm:gap-12 px-2 sm:px-6 pt-4 pb-24 sm:py-8 sm:pb-12 md:px-8 lg:px-12 lg:py-12">
                 {/* Header Area */}
                 <div className="flex flex-col justify-between gap-6 sm:gap-8 border-b border-white/5 pb-6 sm:pb-8 lg:flex-row lg:items-end">
-                    <div className="space-y-1 sm:space-y-2">
-                        <h1 className="text-shadow-glow mb-1.5 sm:mb-2 text-3xl font-black tracking-tight text-white uppercase sm:text-4xl lg:text-5xl">
+                    <div className="space-y-1 sm:space-y-2 min-w-0">
+                        <h1 className="text-shadow-glow mb-1.5 sm:mb-2 text-3xl font-black tracking-tight text-balance text-white uppercase sm:text-4xl lg:text-5xl">
                             BOARD
                         </h1>
-                        <p className="text-xs sm:text-base md:text-lg font-medium tracking-wide text-zinc-400 hidden sm:block">
+                        <p className="text-xs sm:text-base md:text-lg font-medium tracking-wide text-zinc-300">
                             Backlog fatigue ends here. Take up your contracts, defeat the bosses,
                             and finish the story.
                         </p>
                     </div>
                 </div>
 
-                {/* Main Quest Lane */}
-                {renderLane(
-                    "Campanha Principal (Main Quest)",
-                    <Swords className="h-8 w-8" />,
-                    mainGame,
-                    mainContracts,
-                    "Main Quest",
-                    mainLaneDrag,
+                {/* Accessible Inline Feedback Banners */}
+                {feedback?.type === "error" && (
+                    <div
+                        role="alert"
+                        className="glass-card flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl [[data-theme=theme-pixel]_&]:rounded-none border border-red-500/40 bg-red-950/90 p-4 text-red-100"
+                    >
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                            <AlertTriangle
+                                aria-hidden="true"
+                                className="mt-0.5 h-5 w-5 shrink-0 text-red-300"
+                            />
+                            <p className="text-sm font-medium leading-relaxed break-words">
+                                {feedback.message}
+                            </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                            {feedback.retry && (
+                                <Button
+                                    type="button"
+                                    disabled={pendingActionKey !== null}
+                                    onClick={feedback.retry}
+                                    variant="outline"
+                                    className="no-theme min-h-11 rounded-xl [[data-theme=theme-pixel]_&]:rounded-none border border-red-400/50 bg-red-900/50 px-4 text-xs font-black tracking-wider text-red-100 uppercase transition-colors motion-reduce:transition-none hover:bg-red-900 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
+                                >
+                                    Tentar novamente
+                                </Button>
+                            )}
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                aria-label="Fechar aviso de erro"
+                                onClick={() => setFeedback(null)}
+                                className="no-theme min-h-11 min-w-11 rounded-xl [[data-theme=theme-pixel]_&]:rounded-none p-2 text-red-200 transition-colors motion-reduce:transition-none hover:bg-red-900/60 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
+                            >
+                                <X aria-hidden="true" className="h-4 w-4" />
+                            </Button>
+                        </div>
+                    </div>
                 )}
 
-                {/* Side Quest Lane */}
-                {renderLane(
-                    "Campanha Secundária (Side Quest)",
-                    <Compass className="h-8 w-8" />,
-                    sideGame,
-                    sideContracts,
-                    "Side Quest",
-                    sideLaneDrag,
+                {feedback?.type === "success" && (
+                    <div
+                        role="status"
+                        aria-live="polite"
+                        className="glass-card flex items-center justify-between gap-3 rounded-2xl [[data-theme=theme-pixel]_&]:rounded-none border border-emerald-500/40 bg-emerald-950/85 p-4 text-emerald-100"
+                    >
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                            <CheckCircle2
+                                aria-hidden="true"
+                                className="mt-0.5 h-5 w-5 shrink-0 text-emerald-300"
+                            />
+                            <p className="text-sm font-medium leading-relaxed break-words">
+                                {feedback.message}
+                            </p>
+                        </div>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            aria-label="Fechar notificação"
+                            onClick={() => setFeedback(null)}
+                            className="no-theme min-h-11 min-w-11 shrink-0 rounded-xl [[data-theme=theme-pixel]_&]:rounded-none p-2 text-emerald-200 transition-colors motion-reduce:transition-none hover:bg-emerald-900/60 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+                        >
+                            <X aria-hidden="true" className="h-4 w-4" />
+                        </Button>
+                    </div>
+                )}
+
+                {/* Main Quest Lane */}
+                <ContractLane
+                    icon={<Swords className="h-8 w-8" aria-hidden="true" />}
+                    game={mainGame}
+                    contracts={mainContracts}
+                    badgeText="Main Quest"
+                    isMainQuest
+                    isPlayer={isPlayer}
+                    canClearContracts={canClearContracts}
+                    pendingActionKey={pendingActionKey}
+                    currentUserId={currentUserId}
+                    onGenerateBoard={handleGenerateBoard}
+                    onClearBoard={handleClearBoard}
+                    onCompleteContract={handleCompleteContract}
+                    onUncompleteContract={handleUncompleteContract}
+                />
+
+                {/* Side Quest Lane (omitted when ONLY_MAIN and no active Side Quest) */}
+                {(showSideQuest || Boolean(sideGame)) && (
+                    <ContractLane
+                        icon={<Compass className="h-8 w-8" aria-hidden="true" />}
+                        game={sideGame}
+                        contracts={sideContracts}
+                        badgeText="Side Quest"
+                        isMainQuest={false}
+                        isPlayer={isPlayer}
+                        canClearContracts={canClearContracts}
+                        pendingActionKey={pendingActionKey}
+                        currentUserId={currentUserId}
+                        onGenerateBoard={handleGenerateBoard}
+                        onClearBoard={handleClearBoard}
+                        onCompleteContract={handleCompleteContract}
+                        onUncompleteContract={handleUncompleteContract}
+                    />
                 )}
 
                 {/* Confirmation Modal - Dual-Option Card Layout */}
                 <Dialog open={isConfirmOpen} onOpenChange={setIsConfirmOpen}>
-                    <DialogContent className="rounded-3xl border border-zinc-800/90 bg-zinc-950/98 p-6 sm:p-8 sm:max-w-xl shadow-[0_0_50px_rgba(0,0,0,0.9)] backdrop-blur-2xl">
+                    <DialogContent className="rounded-2xl [[data-theme=theme-pixel]_&]:rounded-none [[data-theme=theme-pixel]_&]:[&_button]:rounded-none border border-theme [background:var(--theme-card-bg)] p-6 sm:p-8 sm:max-w-xl shadow-2xl backdrop-blur-2xl overscroll-contain">
                         <DialogHeader className="space-y-2 text-left">
                             <div className="flex items-center gap-2">
-                                <span className="h-2 w-2 rounded-full bg-[#bd0df2] animate-pulse" />
-                                <span className="text-xs font-black tracking-widest text-[#bd0df2] uppercase">
+                                <span
+                                    aria-hidden="true"
+                                    className="h-2 w-2 rounded-full [[data-theme=theme-pixel]_&]:rounded-none bg-theme-primary"
+                                />
+                                <span className="text-xs font-black tracking-widest text-[var(--theme-title-accent)] uppercase">
                                     Notice Board Generator
                                 </span>
                             </div>
-                            <DialogTitle className="text-xl sm:text-2xl font-black tracking-tight text-white uppercase">
+                            <DialogTitle className="text-xl sm:text-2xl font-black tracking-tight text-balance text-white uppercase">
                                 Como deseja gerar os contratos?
                             </DialogTitle>
-                            <DialogDescription className="text-xs sm:text-sm text-zinc-400 font-medium">
-                                Escolha o modo de criação da sua trilha de progresso para a campanha.
+                            <DialogDescription className="text-xs sm:text-sm text-zinc-300 font-medium">
+                                Escolha o modo de criação da sua trilha de progresso para a
+                                campanha.
                             </DialogDescription>
                         </DialogHeader>
 
@@ -619,30 +1061,39 @@ export function NoticeBoardMuralClient({
                             <button
                                 type="button"
                                 onClick={confirmGenerateBoard}
-                                className="group relative flex flex-col justify-between rounded-2xl border border-purple-500/40 bg-purple-950/20 p-5 text-left transition-all hover:border-[#bd0df2] hover:bg-purple-950/40 hover:shadow-[0_0_25px_rgba(189,13,242,0.25)] hover:scale-[1.02] active:scale-95 min-h-[160px]"
+                                className="no-theme group relative flex flex-col justify-between rounded-2xl [[data-theme=theme-pixel]_&]:rounded-none border [border-color:rgba(var(--theme-primary-rgb),0.45)] [background-color:rgba(var(--theme-primary-rgb),0.1)] p-5 text-left transition-[transform,border-color,background-color,box-shadow] motion-reduce:transition-none hover:border-theme-primary hover:[background-color:rgba(var(--theme-primary-rgb),0.18)] hover:shadow-[0_6px_22px_var(--theme-glow)] active:scale-[0.98] min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
                             >
-                                <div className="space-y-3">
-                                    <div className="flex items-center justify-between">
-                                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#bd0df2]/20 text-[#bd0df2] border border-[#bd0df2]/40 shadow-inner">
-                                            <Sparkles className="h-5 w-5" />
+                                <div className="space-y-3 min-w-0">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div
+                                            aria-hidden="true"
+                                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl [[data-theme=theme-pixel]_&]:rounded-none [background-color:rgba(var(--theme-primary-rgb),0.2)] text-[var(--theme-title-accent)] border [border-color:rgba(var(--theme-primary-rgb),0.4)]"
+                                        >
+                                            <Sparkles className="h-5 w-5" aria-hidden="true" />
                                         </div>
-                                        <span className="rounded-full bg-[#bd0df2]/20 border border-[#bd0df2]/40 px-2 py-0.5 text-xs font-black uppercase tracking-wider text-[#bd0df2]">
-                                            ✦ IA Gemini
+                                        <span className="rounded-full [[data-theme=theme-pixel]_&]:rounded-none [background-color:rgba(var(--theme-primary-rgb),0.18)] border [border-color:rgba(var(--theme-primary-rgb),0.4)] px-2 py-0.5 text-xs font-black uppercase tracking-wider text-[var(--theme-title-accent)]">
+                                            IA Gemini
                                         </span>
                                     </div>
                                     <div>
-                                        <h4 className="text-sm font-black text-white uppercase tracking-wider group-hover:text-[#bd0df2] transition-colors">
+                                        <h3 className="text-sm font-black text-balance text-white uppercase tracking-wider">
                                             Invocar com IA
-                                        </h4>
-                                        <p className="mt-1 text-xs text-zinc-400 leading-relaxed font-medium">
-                                            Gera capítulos e chefes reais baseados na história autêntica do jogo.
+                                        </h3>
+                                        <p className="mt-1 text-xs text-zinc-300 leading-relaxed font-medium">
+                                            Gera capítulos e chefes reais baseados na história
+                                            autêntica do jogo.
                                         </p>
                                     </div>
                                 </div>
 
-                                <div className="mt-4 flex items-center gap-1.5 text-xs font-black uppercase text-[#bd0df2] tracking-wider">
+                                <div className="mt-4 flex items-center gap-1.5 text-xs font-black uppercase text-[var(--theme-title-accent)] tracking-wider">
                                     <span>Gerar Trilha</span>
-                                    <span className="transition-transform group-hover:translate-x-1">→</span>
+                                    <span
+                                        aria-hidden="true"
+                                        className="transition-transform motion-reduce:transition-none group-hover:translate-x-1"
+                                    >
+                                        →
+                                    </span>
                                 </div>
                             </button>
 
@@ -650,39 +1101,52 @@ export function NoticeBoardMuralClient({
                             <button
                                 type="button"
                                 onClick={confirmGenerateManualBoard}
-                                className="group relative flex flex-col justify-between rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5 text-left transition-all hover:border-cyan-500/50 hover:bg-cyan-950/20 hover:shadow-[0_0_25px_rgba(6,182,212,0.2)] hover:scale-[1.02] active:scale-95 min-h-[160px]"
+                                className="no-theme group relative flex flex-col justify-between rounded-2xl [[data-theme=theme-pixel]_&]:rounded-none border border-white/15 bg-white/[0.04] p-5 text-left transition-[transform,border-color,background-color] motion-reduce:transition-none hover:border-[var(--theme-border)] hover:bg-white/[0.08] active:scale-[0.98] min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
                             >
-                                <div className="space-y-3">
-                                    <div className="flex items-center justify-between">
-                                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 shadow-inner">
-                                            <Zap className="h-5 w-5" />
+                                <div className="space-y-3 min-w-0">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div
+                                            aria-hidden="true"
+                                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl [[data-theme=theme-pixel]_&]:rounded-none bg-white/10 text-[var(--theme-title-accent)] border border-white/15"
+                                        >
+                                            <Zap className="h-5 w-5" aria-hidden="true" />
                                         </div>
-                                        <span className="rounded-full bg-zinc-800/80 border border-zinc-700 px-2 py-0.5 text-xs font-black uppercase tracking-wider text-cyan-400">
-                                            0 Tokens
+                                        <span
+                                            title="0 Tokens — criação instantânea sem consumir sua cota mensal de IA"
+                                            className="rounded-full [[data-theme=theme-pixel]_&]:rounded-none bg-white/5 border border-white/15 px-2 py-0.5 text-xs font-black uppercase tracking-wider text-zinc-200"
+                                        >
+                                            Gratuito (sem IA)
                                         </span>
                                     </div>
                                     <div>
-                                        <h4 className="text-sm font-black text-white uppercase tracking-wider group-hover:text-cyan-400 transition-colors">
+                                        <h3 className="text-sm font-black text-balance text-white uppercase tracking-wider">
                                             Trilha Clássica
-                                        </h4>
-                                        <p className="mt-1 text-xs text-zinc-400 leading-relaxed font-medium">
-                                            4 marcos balanceados de 25% a 100% para progressão ágil.
+                                        </h3>
+                                        <p className="mt-1 text-xs text-zinc-300 leading-relaxed font-medium">
+                                            4 marcos balanceados de 25% a 100% para progressão ágil,
+                                            sem gastar tokens.
                                         </p>
                                     </div>
                                 </div>
 
-                                <div className="mt-4 flex items-center gap-1.5 text-xs font-black uppercase text-cyan-400 tracking-wider">
+                                <div className="mt-4 flex items-center gap-1.5 text-xs font-black uppercase text-[var(--theme-title-accent)] tracking-wider">
                                     <span>Criar Manual</span>
-                                    <span className="transition-transform group-hover:translate-x-1">→</span>
+                                    <span
+                                        aria-hidden="true"
+                                        className="transition-transform motion-reduce:transition-none group-hover:translate-x-1"
+                                    >
+                                        →
+                                    </span>
                                 </div>
                             </button>
                         </div>
 
                         <div className="mt-6 flex justify-end">
                             <Button
+                                type="button"
                                 variant="ghost"
                                 onClick={() => setIsConfirmOpen(false)}
-                                className="h-10 rounded-xl border border-zinc-800 bg-zinc-900/80 px-5 text-xs font-black tracking-wider text-zinc-400 uppercase hover:bg-zinc-800 hover:text-white min-h-[40px]"
+                                className="no-theme min-h-11 rounded-xl [[data-theme=theme-pixel]_&]:rounded-none border border-white/15 bg-white/5 px-5 text-xs font-black tracking-wider text-zinc-200 uppercase transition-colors motion-reduce:transition-none hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)]"
                             >
                                 Cancelar
                             </Button>
@@ -692,29 +1156,32 @@ export function NoticeBoardMuralClient({
 
                 {/* Clear Confirmation Modal */}
                 <Dialog open={isClearConfirmOpen} onOpenChange={setIsClearConfirmOpen}>
-                    <DialogContent className="rounded-2xl border border-white/5 bg-zinc-950 p-6 sm:max-w-md">
+                    <DialogContent className="rounded-2xl [[data-theme=theme-pixel]_&]:rounded-none [[data-theme=theme-pixel]_&]:[&_button]:rounded-none border border-theme [background:var(--theme-card-bg)] p-6 sm:max-w-md overscroll-contain">
                         <DialogHeader className="space-y-1">
-                            <DialogTitle className="text-xl font-black tracking-tight text-white uppercase">
-                                Clear contracts for this campaign?
+                            <DialogTitle className="text-xl font-black tracking-tight text-balance text-white uppercase">
+                                Limpar contratos desta campanha?
                             </DialogTitle>
-                            <DialogDescription className="text-sm text-zinc-400">
-                                This will delete all campaign contracts and reset player progress to 0%. The game itself will not be deleted.
+                            <DialogDescription className="text-sm text-zinc-300">
+                                Todos os contratos desta campanha serão removidos e o progresso nos
+                                contratos voltará para 0%. O jogo continuará na sua biblioteca.
                             </DialogDescription>
                         </DialogHeader>
                         <DialogFooter className="mt-6 flex flex-row justify-end gap-3">
                             <Button
+                                type="button"
                                 variant="ghost"
                                 onClick={() => setIsClearConfirmOpen(false)}
-                                className="h-12 rounded-xl border border-white/5 bg-zinc-900 px-6 py-3 text-sm font-black tracking-wider text-zinc-400 uppercase hover:bg-zinc-800/80 hover:text-white"
+                                className="no-theme min-h-12 rounded-xl [[data-theme=theme-pixel]_&]:rounded-none border border-white/15 bg-white/5 px-6 py-3 text-sm font-black tracking-wider text-zinc-200 uppercase transition-colors motion-reduce:transition-none hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-primary)]"
                             >
-                                Cancel
+                                Cancelar
                             </Button>
                             <Button
+                                type="button"
                                 variant="destructive"
                                 onClick={confirmClearBoard}
-                                className="h-12 rounded-xl bg-red-600 px-6 py-3 text-sm font-black tracking-wider text-white uppercase shadow-[0_0_15px_rgba(220,38,38,0.3)] transition-all hover:scale-[1.03] active:scale-95"
+                                className="no-theme min-h-12 rounded-xl [[data-theme=theme-pixel]_&]:rounded-none bg-red-600 px-6 py-3 text-sm font-black tracking-wider text-white uppercase shadow-[0_4px_15px_rgba(220,38,38,0.3)] transition-[transform,background-color] motion-reduce:transition-none hover:bg-red-500 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
                             >
-                                Clear
+                                Limpar contratos
                             </Button>
                         </DialogFooter>
                     </DialogContent>
