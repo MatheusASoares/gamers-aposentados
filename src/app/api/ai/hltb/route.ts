@@ -1,9 +1,65 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { aiHltbRateLimiter } from "@/lib/rate-limiter";
 
 export const maxDuration = 60;
+
+const HltbRequestSchema = z.object({
+    titles: z
+        .array(z.string(), { message: "'titles' array is required in the request body" })
+        .min(1, "'titles' array is required in the request body")
+        .max(20, "Maximum of 20 raw titles are allowed per request"),
+});
+
+const HltbAiResponseSchema = z.object({
+    results: z.array(
+        z.object({
+            title: z.string().min(1),
+            mainStory: z.number().finite().nullable().optional(),
+        }),
+    ),
+});
+
+function extractJsonObject(raw: string): string | null {
+    const fencedMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const candidate = fencedMatch ? fencedMatch[1].trim() : raw.trim();
+
+    const startIdx = candidate.indexOf("{");
+    if (startIdx === -1) return null;
+
+    let depth = 0;
+    let inString = false;
+    let isEscaped = false;
+
+    for (let i = startIdx; i < candidate.length; i++) {
+        const ch = candidate[i];
+        if (inString) {
+            if (isEscaped) {
+                isEscaped = false;
+            } else if (ch === "\\") {
+                isEscaped = true;
+            } else if (ch === '"') {
+                inString = false;
+            }
+            continue;
+        }
+
+        if (ch === '"') {
+            inString = true;
+        } else if (ch === "{") {
+            depth++;
+        } else if (ch === "}") {
+            depth--;
+            if (depth === 0) {
+                return candidate.slice(startIdx, i + 1);
+            }
+        }
+    }
+
+    return null;
+}
 
 export async function POST(request: Request) {
     // 1. Authentication check
@@ -14,30 +70,29 @@ export async function POST(request: Request) {
 
     // 2. Validate request body
     try {
-        const body = await request.json();
-        const { titles } = body;
-
-        if (!titles || !Array.isArray(titles) || titles.length === 0) {
+        const body = await request.json().catch(() => null);
+        const parsedBody = HltbRequestSchema.safeParse(body);
+        if (!parsedBody.success) {
             return NextResponse.json(
-                { error: "'titles' array is required in the request body" },
+                { error: parsedBody.error.issues[0]?.message || "'titles' array is required in the request body" },
                 { status: 400 }
             );
         }
 
+        const { titles } = parsedBody.data;
+
         // Sanitizar e deduplicar títulos (case-insensitive)
         const uniqueTitlesMap = new Map<string, string>();
         for (const t of titles) {
-            if (typeof t === "string") {
-                const sanitized = t.replace(/[\r\n\t]+/g, " ").trim();
-                if (sanitized.length > 120) {
-                    return NextResponse.json(
-                        { error: "Cada título deve ter no máximo 120 caracteres." },
-                        { status: 400 }
-                    );
-                }
-                if (sanitized && !uniqueTitlesMap.has(sanitized.toLowerCase())) {
-                    uniqueTitlesMap.set(sanitized.toLowerCase(), sanitized);
-                }
+            const sanitized = t.replace(/[\r\n\t]+/g, " ").trim();
+            if (sanitized.length > 120) {
+                return NextResponse.json(
+                    { error: "Cada título deve ter no máximo 120 caracteres." },
+                    { status: 400 }
+                );
+            }
+            if (sanitized && !uniqueTitlesMap.has(sanitized.toLowerCase())) {
+                uniqueTitlesMap.set(sanitized.toLowerCase(), sanitized);
             }
         }
         const uniqueTitles = Array.from(uniqueTitlesMap.values());
@@ -155,12 +210,13 @@ Rules:
             console.log(`[API /ai/hltb] Trying model ${model} for ${titlesToFetch.length} games...`);
             
             try {
-                const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+                const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
                 
                 const response = await fetch(geminiUrl, {
                     method: "POST",
                     headers: {
                         "Content-Type": "application/json",
+                        "x-goog-api-key": apiKey,
                     },
                     signal: AbortSignal.timeout(14000), // Timeout de 14s por modelo
                     body: JSON.stringify({
@@ -214,56 +270,68 @@ Rules:
              return NextResponse.json({ error: "O modelo da IA se recusou a responder ou bloqueou a resposta." }, { status: 500 });
         }
 
-        // Limpa possíveis marcações markdown geradas pelo LLM (já que não estamos em "strict json mode")
-        const cleanJsonText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
+        // Extrai objeto JSON com segurança (cercas markdown + brace matching)
+        const cleanJsonText = extractJsonObject(rawText);
+        if (!cleanJsonText) {
+            console.error("[API /ai/hltb] No valid JSON object found in AI response:", rawText);
+            return NextResponse.json({ error: "Failed to parse AI response" }, { status: 500 });
+        }
 
-        // 7. Parse and return results with batch update
+        // 7. Parse, validate with Zod and return results with batch update
         try {
-            const parsedData = JSON.parse(cleanJsonText);
-            
-            // Add new fetched data to results and batch save to DB (strictly matching requested titles & 1..500 integer hours)
-            if (parsedData && Array.isArray(parsedData.results)) {
-                const requestedTitlesMap = new Map(
-                    titlesToFetch.map((t) => [t.toLowerCase(), t])
+            const rawParsed = JSON.parse(cleanJsonText);
+            const validatedAi = HltbAiResponseSchema.safeParse(rawParsed);
+            if (!validatedAi.success) {
+                console.error(
+                    "[API /ai/hltb] AI response failed Zod validation:",
+                    validatedAi.error.issues,
+                    rawText
                 );
-                const updateOperations = [];
+                return NextResponse.json({ error: "Failed to parse AI response" }, { status: 500 });
+            }
 
-                for (const aiResult of parsedData.results) {
-                    if (typeof aiResult?.title !== "string") continue;
-                    const canonicalTitle = requestedTitlesMap.get(aiResult.title.trim().toLowerCase());
-                    if (!canonicalTitle) continue;
+            const requestedTitlesMap = new Map(
+                titlesToFetch.map((t) => [t.toLowerCase(), t])
+            );
+            const seenTitles = new Set<string>();
+            const updateOperations = [];
 
-                    let safeMainStory: number | null = null;
-                    if (typeof aiResult.mainStory === "number" && Number.isFinite(aiResult.mainStory)) {
-                        const rounded = Math.round(aiResult.mainStory);
-                        if (Number.isInteger(rounded) && rounded >= 1 && rounded <= 500) {
-                            safeMainStory = rounded;
-                        }
-                    }
+            for (const aiResult of validatedAi.data.results) {
+                const canonicalTitle = requestedTitlesMap.get(aiResult.title.trim().toLowerCase());
+                if (!canonicalTitle || seenTitles.has(canonicalTitle.toLowerCase())) continue;
+                seenTitles.add(canonicalTitle.toLowerCase());
 
-                    results.push({ title: canonicalTitle, mainStory: safeMainStory });
-
-                    if (safeMainStory !== null) {
-                        updateOperations.push(
-                            prisma.game.updateMany({
-                                where: {
-                                    title: {
-                                        equals: canonicalTitle,
-                                        mode: "insensitive",
-                                    },
-                                },
-                                data: { hltb_time: safeMainStory },
-                            })
-                        );
+                let safeMainStory: number | null = null;
+                if (typeof aiResult.mainStory === "number" && Number.isFinite(aiResult.mainStory)) {
+                    const rounded = Math.round(aiResult.mainStory);
+                    if (Number.isInteger(rounded) && rounded >= 1 && rounded <= 500) {
+                        safeMainStory = rounded;
                     }
                 }
 
-                if (updateOperations.length > 0) {
-                    try {
-                        await prisma.$transaction(updateOperations);
-                    } catch (dbError) {
-                        console.error("[API /ai/hltb] Error in batch updating DB:", dbError);
-                    }
+                results.push({ title: canonicalTitle, mainStory: safeMainStory });
+
+                if (safeMainStory !== null) {
+                    updateOperations.push(
+                        prisma.game.updateMany({
+                            where: {
+                                title: {
+                                    equals: canonicalTitle,
+                                    mode: "insensitive",
+                                },
+                                hltb_time: null,
+                            },
+                            data: { hltb_time: safeMainStory },
+                        })
+                    );
+                }
+            }
+
+            if (updateOperations.length > 0) {
+                try {
+                    await prisma.$transaction(updateOperations);
+                } catch (dbError) {
+                    console.error("[API /ai/hltb] Error in batch updating DB:", dbError);
                 }
             }
 

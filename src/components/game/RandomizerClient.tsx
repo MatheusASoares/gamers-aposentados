@@ -2,8 +2,18 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
-import { Loader2 } from "lucide-react";
+import { Loader2, Dices, AlertTriangle, RefreshCw, Users } from "lucide-react";
+import { useTheme } from "@/components/providers";
 import { GameSearchResult } from "@/components/ui/game-autocomplete";
+import { Button } from "@/components/ui/button";
+import {
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
+    DialogDescription,
+    DialogFooter,
+} from "@/components/ui/dialog";
 import { getRandomizerStatus } from "@/app/lib/quest-actions";
 import {
     getOpenPool,
@@ -19,7 +29,6 @@ import {
     SpecialProposalDTO,
 } from "@/app/lib/special-game-actions";
 import { HltbAiResponse, HltbAiResult } from "@/types/api";
-import { PersonalQuestHub } from "@/components/game/PersonalQuestHub";
 
 import {
     QuestType,
@@ -54,7 +63,34 @@ export function RandomizerClient({
     activeGuild?: ActiveGuildContext | null;
 }) {
     const { data: session } = useSession();
-    const equippedTheme = session?.user?.equipped_theme || "cyberpunk";
+    const { theme: providerTheme } = useTheme();
+    const [domTheme, setDomTheme] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (typeof document === "undefined") return;
+        const readTheme = () => {
+            const attr =
+                document.documentElement.getAttribute("data-theme") ||
+                document.querySelector("[data-theme]")?.getAttribute("data-theme");
+            if (attr) setDomTheme(attr);
+        };
+        readTheme();
+        const observer = new MutationObserver(readTheme);
+        observer.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ["data-theme"],
+        });
+        const scopedRoot = document.querySelector("[data-theme]");
+        if (scopedRoot && scopedRoot !== document.documentElement) {
+            observer.observe(scopedRoot, {
+                attributes: true,
+                attributeFilter: ["data-theme"],
+            });
+        }
+        return () => observer.disconnect();
+    }, []);
+
+    const equippedTheme = domTheme || providerTheme || session?.user?.equipped_theme || "cyberpunk";
 
     const isOnlyMain = activeGuild?.questMode === "ONLY_MAIN";
     const [questType, setQuestType] = useState<QuestType>(isOnlyMain ? "MAIN" : "SIDE");
@@ -77,8 +113,11 @@ export function RandomizerClient({
     const [pendingProposals, setPendingProposals] = useState<SpecialProposalDTO[]>([]);
 
     const [isLoading, setIsLoading] = useState(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [isSaving, setIsSaving] = useState(false);
     const [isRolling, setIsRolling] = useState(false);
+    const [isTestRolling, setIsTestRolling] = useState(false);
+    const [isEmergencyDialogOpen, setIsEmergencyDialogOpen] = useState(false);
     const [winner, setWinner] = useState<WinnerState>(null);
     const [saveStatus, setSaveStatus] = useState<{ success?: boolean; message?: string } | null>(
         null,
@@ -90,6 +129,7 @@ export function RandomizerClient({
     const [cycleText, setCycleText] = useState<string>("");
     const cycleIntervalRef = useRef<NodeJS.Timeout | null>(null);
     const testRollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const loadRequestIdRef = useRef(0);
 
     useEffect(() => {
         return () => {
@@ -122,9 +162,25 @@ export function RandomizerClient({
 
     const loadPool = useCallback(
         async (type: QuestType, silent: boolean = false) => {
-            if (!silent) setIsLoading(true);
+            const requestId = ++loadRequestIdRef.current;
+            if (!silent) {
+                setIsLoading(true);
+                setLoadError(null);
+            }
             try {
-                const pool = await getOpenPool(type, activeGuild?.id);
+                const [pool, status, proposals] = await Promise.all([
+                    getOpenPool(type, activeGuild?.id),
+                    getRandomizerStatus(
+                        type === "MAIN" ? "MAIN_QUEST" : "SIDE_QUEST",
+                        activeGuild?.id,
+                    ),
+                    getPendingSpecialGameProposals(type, activeGuild?.id),
+                ]);
+
+                if (requestId !== loadRequestIdRef.current) {
+                    return;
+                }
+
                 if (pool) {
                     setPoolId(pool.poolId);
 
@@ -172,20 +228,19 @@ export function RandomizerClient({
                     setWinner(null);
                 }
 
-                // Check lock status
-                const status = await getRandomizerStatus(
-                    type === "MAIN" ? "MAIN_QUEST" : "SIDE_QUEST",
-                    activeGuild?.id,
-                );
                 setLockStatus(status);
-
-                // Fetch active pause pending proposals
-                const proposals = await getPendingSpecialGameProposals(type, activeGuild?.id);
                 setPendingProposals(proposals);
             } catch (err) {
                 console.error("Error loading pool:", err);
+                if (!silent && requestId === loadRequestIdRef.current) {
+                    setLoadError(
+                        "Não foi possível carregar o pote de indicações. Verifique sua conexão e tente novamente.",
+                    );
+                }
             } finally {
-                if (!silent) setIsLoading(false);
+                if (!silent && requestId === loadRequestIdRef.current) {
+                    setIsLoading(false);
+                }
             }
         },
         [currentUserId, activeGuild?.id],
@@ -300,10 +355,24 @@ export function RandomizerClient({
         }
 
         const intervalId = setInterval(() => {
+            if (typeof document !== "undefined" && document.hidden) {
+                return;
+            }
             loadPool(questType, true);
         }, 15000);
 
-        return () => clearInterval(intervalId);
+        const handleVisibilityChange = () => {
+            if (typeof document !== "undefined" && !document.hidden) {
+                loadPool(questType, true);
+            }
+        };
+
+        document.addEventListener("visibilitychange", handleVisibilityChange);
+
+        return () => {
+            clearInterval(intervalId);
+            document.removeEventListener("visibilitychange", handleVisibilityChange);
+        };
     }, [
         questType,
         loadPool,
@@ -352,7 +421,7 @@ export function RandomizerClient({
                 if (titlesNeedingHltb.length > 0) {
                     setSaveStatus({
                         success: true,
-                        message: "Seleções salvas! Consultando HLTB...",
+                        message: "Seleções salvas! Consultando HLTB…",
                     });
                     setIsFetchingHltb(true);
                     try {
@@ -418,23 +487,24 @@ export function RandomizerClient({
         setAddingGame(false);
     };
 
-    const handleRoll = async (forceEmergency: boolean = false) => {
+    const handleRoll = async (forceEmergency: boolean = false, confirmed: boolean = false) => {
         if (!poolId || isRolling || isSaving || lockStatus.locked || winner) return;
 
         const count = mySelections.length + otherSelections.length;
         if (!forceEmergency && count < requiredTotal) return;
         if (forceEmergency && count < 1) return;
 
+        if (forceEmergency && !confirmed) {
+            setIsEmergencyDialogOpen(true);
+            return;
+        }
+
         if (forceEmergency) {
-            if (
-                !confirm(
-                    `⚡ ATENÇÃO (LÍDER): Deseja sortear antecipadamente entre as ${count} indicações dos membros presentes?`,
-                )
-            )
-                return;
+            setIsEmergencyDialogOpen(false);
         }
 
         setIsRolling(true);
+        setIsTestRolling(false);
         setWinner(null);
         setSaveStatus(null);
 
@@ -487,9 +557,24 @@ export function RandomizerClient({
         }
     };
 
+    const handleCancelTestRoll = useCallback(() => {
+        if (cycleIntervalRef.current) {
+            clearInterval(cycleIntervalRef.current);
+            cycleIntervalRef.current = null;
+        }
+        if (testRollTimeoutRef.current) {
+            clearTimeout(testRollTimeoutRef.current);
+            testRollTimeoutRef.current = null;
+        }
+        setIsRolling(false);
+        setIsTestRolling(false);
+        setCycleText("");
+    }, []);
+
     const handleTestRoll = () => {
         if (isRolling) return;
         setIsRolling(true);
+        setIsTestRolling(true);
         const sampleGames = [
             "Dead Cells",
             "Elden Ring",
@@ -515,15 +600,19 @@ export function RandomizerClient({
         }, 120);
 
         testRollTimeoutRef.current = setTimeout(() => {
-            testRollTimeoutRef.current = null;
-            if (cycleIntervalRef.current) {
-                clearInterval(cycleIntervalRef.current);
-                cycleIntervalRef.current = null;
-            }
-            setIsRolling(false);
-            setCycleText("");
+            handleCancelTestRoll();
         }, 4000);
     };
+
+    const presentMemberIds = new Set<string>();
+    if (mySelections.length > 0) presentMemberIds.add(currentUserId);
+    otherSelections.forEach((e) => presentMemberIds.add(e.userId));
+    const presentMembers = (activeGuild?.activeMembers ?? []).filter((m) =>
+        presentMemberIds.has(m.userId),
+    );
+    const absentMembers = (activeGuild?.activeMembers ?? []).filter(
+        (m) => !presentMemberIds.has(m.userId),
+    );
 
     const handleClearBoard = async () => {
         setWinner(null);
@@ -532,16 +621,11 @@ export function RandomizerClient({
     };
 
     if (!canAddGames) {
-        return (
-            <PersonalQuestHub
-                currentUserId={currentUserId}
-                currentUserName={currentUserName}
-            />
-        );
+        return null;
     }
 
     return (
-        <div className="relative mx-auto min-h-screen w-full px-2 sm:px-6 py-4 sm:py-8">
+        <div className="relative mx-auto min-h-screen w-full px-2 sm:px-6 py-4 pb-24 sm:py-8 lg:pb-8">
             {/* Background effects */}
             <div className="absolute inset-0 z-0 bg-gradient-to-b from-transparent via-black/30 to-black/50" />
             <div className="pointer-events-none absolute inset-0 z-0 bg-[url('/noise.svg')] opacity-[0.03] mix-blend-overlay" />
@@ -556,8 +640,32 @@ export function RandomizerClient({
                 />
 
                 {isLoading ? (
-                    <div className="flex items-center justify-center py-20">
-                        <Loader2 className="text-primary h-10 w-10 animate-spin" />
+                    <div role="status" aria-live="polite" className="flex flex-col items-center justify-center gap-3 py-20">
+                        <Loader2 className="text-primary h-10 w-10 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                        <span className="text-xs font-bold uppercase tracking-widest text-zinc-400">
+                            Carregando pote de indicações…
+                        </span>
+                    </div>
+                ) : loadError ? (
+                    <div
+                        role="alert"
+                        className="glass-card border border-red-500/40 bg-red-950/20 flex flex-col items-center justify-center gap-4 rounded-2xl p-8 text-center backdrop-blur-md"
+                    >
+                        <AlertTriangle className="h-10 w-10 text-red-400" aria-hidden="true" />
+                        <div className="space-y-1">
+                            <h2 className="text-base sm:text-lg font-black uppercase text-white">
+                                Falha ao carregar o sorteador
+                            </h2>
+                            <p className="max-w-md text-xs sm:text-sm text-zinc-300">{loadError}</p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => void loadPool(questType)}
+                            className="no-theme inline-flex min-h-11 items-center gap-2 rounded-xl border border-primary/60 bg-primary/20 px-5 py-2.5 text-xs font-black uppercase tracking-wider text-primary transition-colors hover:bg-primary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        >
+                            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                            <span>Tentar novamente</span>
+                        </button>
                     </div>
                 ) : (
                     <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-2 lg:gap-12 xl:gap-16">
@@ -594,12 +702,15 @@ export function RandomizerClient({
                             />
 
                             <RandomizerSpecialGameCard
+                                key={questType}
                                 questType={questType}
                                 pendingProposals={pendingProposals}
                                 currentUserId={currentUserId}
                                 currentUserEmail={currentUserEmail}
                                 lockStatus={lockStatus}
                                 pastIncompleteGames={pastIncompleteGames}
+                                activeMemberCount={activeMemberCount}
+                                onProposalUpdated={() => void loadPool(questType, true)}
                                 onFetchPastGames={fetchPastIncompleteGames}
                                 onInsertSpecialGame={handleInsertSpecialGame}
                                 isInsertingSpecial={isInsertingSpecial}
@@ -627,11 +738,129 @@ export function RandomizerClient({
                 )}
             </div>
 
+            {/* Mobile/Tablet Quick-Roll Fixed Bar (UX01-1 A) */}
+            {!isLoading && !isRolling && (
+                <div className="fixed bottom-[68px] md:bottom-0 left-0 md:left-64 right-0 z-40 border-t border-theme bg-theme-card/95 px-4 py-2.5 backdrop-blur-xl shadow-[0_-8px_25px_rgba(0,0,0,0.65)] lg:hidden">
+                    <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
+                        <div className="min-w-0">
+                            <p className="text-xs font-black uppercase tracking-wider text-primary tabular-nums">
+                                Pote: {totalGames}/{requiredTotal}
+                            </p>
+                            <p className="truncate text-xs font-medium text-zinc-300">
+                                {lockStatus.locked
+                                    ? "Sorteio bloqueado"
+                                    : winner
+                                      ? "Vencedor sorteado"
+                                      : hasUnsavedChanges
+                                        ? "Salve suas escolhas"
+                                        : poolIsComplete
+                                          ? "Pronto para sortear"
+                                          : "Adicione mais jogos"}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (
+                                    !lockStatus.locked &&
+                                    !winner &&
+                                    poolIsComplete &&
+                                    !hasUnsavedChanges &&
+                                    poolId
+                                ) {
+                                    void handleRoll(false);
+                                } else {
+                                    document
+                                        .getElementById("randomizer-display-box")
+                                        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                                }
+                            }}
+                            className="no-theme flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-primary/60 bg-primary px-4 py-2.5 text-xs font-black uppercase tracking-wider text-primary-foreground shadow-[0_0_15px_var(--theme-glow)] transition-[filter,transform] hover:brightness-110 active:scale-95"
+                        >
+                            <Dices className="h-4 w-4" aria-hidden="true" />
+                            <span>
+                                {!lockStatus.locked &&
+                                !winner &&
+                                poolIsComplete &&
+                                !hasUnsavedChanges &&
+                                poolId
+                                    ? "Girar Roleta"
+                                    : "Ver Roleta"}
+                            </span>
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {/* Emergency Roll Confirmation Dialog (UX03) */}
+            <Dialog open={isEmergencyDialogOpen} onOpenChange={setIsEmergencyDialogOpen}>
+                <DialogContent className="overscroll-contain rounded-2xl border border-amber-500/40 bg-zinc-950 p-6 sm:max-w-md">
+                    <DialogHeader className="space-y-2">
+                        <DialogTitle className="flex items-center gap-2 text-lg font-black text-amber-300 uppercase">
+                            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400" aria-hidden="true" />
+                            Sorteio de Emergência
+                        </DialogTitle>
+                        <DialogDescription className="text-xs sm:text-sm text-zinc-300">
+                            Você está prestes a sortear antecipadamente com{" "}
+                            <strong className="text-white tabular-nums">
+                                {totalGames}/{requiredTotal}
+                            </strong>{" "}
+                            indicações preenchidas.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="mt-2 space-y-3 rounded-xl border border-white/10 bg-zinc-900/70 p-4">
+                        <div className="space-y-1.5">
+                            <p className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-emerald-400 tabular-nums">
+                                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                                Presentes ({presentMembers.length})
+                            </p>
+                            <p className="text-xs font-medium text-zinc-200">
+                                {presentMembers.length > 0
+                                    ? presentMembers.map((m) => m.name).join(", ")
+                                    : "Nenhum membro com indicações salvas."}
+                            </p>
+                        </div>
+
+                        <div className="border-t border-white/5 pt-3 space-y-1.5">
+                            <p className="text-xs font-black uppercase tracking-wider text-amber-400 tabular-nums">
+                                Ausentes ({absentMembers.length})
+                            </p>
+                            <p className="text-xs font-medium text-zinc-400">
+                                {absentMembers.length > 0
+                                    ? absentMembers.map((m) => m.name).join(", ")
+                                    : "Todos os membros ativos indicaram jogos."}
+                            </p>
+                        </div>
+                    </div>
+
+                    <DialogFooter className="mt-5 flex flex-row justify-end gap-2.5">
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            onClick={() => setIsEmergencyDialogOpen(false)}
+                            className="no-theme min-h-11 sm:min-h-10 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        >
+                            Cancelar
+                        </Button>
+                        <Button
+                            type="button"
+                            onClick={() => void handleRoll(true, true)}
+                            disabled={isRolling || isSaving}
+                            className="no-theme min-h-11 sm:min-h-10 rounded-xl border border-amber-400/60 bg-amber-500 px-4 py-2 text-xs font-black uppercase tracking-wider text-black hover:bg-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                        >
+                            Confirmar Sorteio
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
             {/* Themed Full-screen Roll Animation Overlay */}
             <RandomizerRollOverlay
                 isRolling={isRolling}
                 equippedTheme={equippedTheme}
                 cycleText={cycleText}
+                onCancel={isTestRolling ? handleCancelTestRoll : undefined}
             />
         </div>
     );

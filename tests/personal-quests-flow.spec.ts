@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { prisma } from "../src/lib/prisma";
-import { getUserPersonalQuestHistory } from "../src/app/lib/history-actions";
+import { getUserPersonalQuestHistoryCore as getUserPersonalQuestHistory } from "../src/lib/personal-quests-core";
 
 test.describe("Personal Quests and Member History Flow", () => {
     let testMemberUser: { id: string; email: string | null };

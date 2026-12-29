@@ -130,7 +130,7 @@ export async function createUserPool(userId: string | undefined | null, body: un
         return { status: 400, body: { error: "No active guild found for user" } };
     }
 
-    // Role check: Only LEADER or ADMIN can create pools
+    // Role check: Only LEADER can create pools
     const membership = await prisma.guildMember.findUnique({
         where: {
             guild_id_user_id: {
@@ -140,7 +140,7 @@ export async function createUserPool(userId: string | undefined | null, body: un
         },
     });
 
-    if (!membership || !membership.is_active || !["LEADER", "ADMIN"].includes(membership.role)) {
+    if (!membership || !membership.is_active || membership.role !== "LEADER") {
         return { status: 403, body: { error: "Forbidden" } };
     }
 
@@ -150,6 +150,47 @@ export async function createUserPool(userId: string | undefined | null, body: un
             status: 400,
             body: { error: parsed.error.issues[0]?.message || "Invalid pool payload" },
         };
+    }
+
+    if (parsed.data.entries && parsed.data.entries.length > 0) {
+        const entryGameIds = parsed.data.entries.map((e) => e.gameId);
+        const uniqueGameIds = Array.from(new Set(entryGameIds));
+        if (uniqueGameIds.length !== entryGameIds.length) {
+            return {
+                status: 400,
+                body: { error: "Jogos duplicados não são permitidos no mesmo pote." },
+            };
+        }
+
+        const uniqueUserIds = Array.from(new Set(parsed.data.entries.map((e) => e.userId)));
+        const [validMembers, validGames] = await Promise.all([
+            prisma.guildMember.findMany({
+                where: {
+                    guild_id: activeGuild.id,
+                    user_id: { in: uniqueUserIds },
+                    is_active: true,
+                },
+                select: { user_id: true },
+            }),
+            prisma.game.findMany({
+                where: { id: { in: uniqueGameIds } },
+                select: { id: true },
+            }),
+        ]);
+
+        if (validMembers.length !== uniqueUserIds.length) {
+            return {
+                status: 403,
+                body: { error: "Todos os usuários das indicações devem ser membros ativos da guilda." },
+            };
+        }
+
+        if (validGames.length !== uniqueGameIds.length) {
+            return {
+                status: 400,
+                body: { error: "Um ou mais jogos informados não foram encontrados." },
+            };
+        }
     }
 
     const data = mapPoolInput(parsed.data);
@@ -211,7 +252,7 @@ export async function updateUserPool(userId: string | undefined | null, body: un
         return { status: 403, body: { error: "Forbidden" } };
     }
 
-    // Role check: Only LEADER or ADMIN of target guild can update or draw
+    // Role check: Only LEADER of target guild can update or draw
     const membership = await prisma.guildMember.findUnique({
         where: {
             guild_id_user_id: {
@@ -221,7 +262,7 @@ export async function updateUserPool(userId: string | undefined | null, body: un
         },
     });
 
-    if (!membership || !membership.is_active || !["LEADER", "ADMIN"].includes(membership.role)) {
+    if (!membership || !membership.is_active || membership.role !== "LEADER") {
         return { status: 403, body: { error: "Forbidden" } };
     }
 

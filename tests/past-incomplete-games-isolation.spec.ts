@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { prisma } from "../src/lib/prisma";
-import { getPastIncompleteGames } from "../src/app/lib/pool-actions";
+import { getPastIncompleteGamesCore as getPastIncompleteGames } from "../src/lib/past-incomplete-games-core";
 
 test.describe("Multi-Tenancy: Past Incomplete Games Guild Isolation (Audit Bug 1.4)", () => {
     const timestamp = Date.now();

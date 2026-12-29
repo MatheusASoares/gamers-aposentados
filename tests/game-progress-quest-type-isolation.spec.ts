@@ -5,8 +5,10 @@ import {
     buildProgressQuestTypeWhere,
 } from "../src/lib/quest-validation";
 import { computeGuildGamificationData } from "../src/lib/guild-gamification-utils";
-import { getUserPersonalActiveQuests } from "../src/app/lib/personal-quest-actions";
-import { getUserPersonalQuestHistory } from "../src/app/lib/history-actions";
+import {
+    getUserPersonalActiveQuestsCore,
+    getUserPersonalQuestHistoryCore as getUserPersonalQuestHistory,
+} from "../src/lib/personal-quests-core";
 
 test.describe("GameProgress.quest_type — Resolução e Isolamento (Unitário)", () => {
     test("resolveProgressQuestType prioriza progress.quest_type sobre game.quest_type", () => {
@@ -145,11 +147,11 @@ test.describe("GameProgress.quest_type — Isolamento Multi-Usuário (Integraç�
             },
         });
 
-        const activeA = await getUserPersonalActiveQuests(userAId);
+        const activeA = await getUserPersonalActiveQuestsCore(userAId);
         expect(activeA.activeMain?.gameId).toBe(sharedGameId);
         expect(activeA.activeSide).toBeNull();
 
-        const activeB = await getUserPersonalActiveQuests(userBId);
+        const activeB = await getUserPersonalActiveQuestsCore(userBId);
         expect(activeB.activeSide?.gameId).toBe(sharedGameId);
         expect(activeB.activeMain).toBeNull();
 

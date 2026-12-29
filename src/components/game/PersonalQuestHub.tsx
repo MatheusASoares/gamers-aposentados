@@ -2,8 +2,11 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import Image from "next/image";
 import Link from "next/link";
+import { useTheme } from "@/components/providers";
+import { RandomizerRollOverlay } from "./randomizer/RandomizerRollOverlay";
 import {
     Sparkles,
     Dices,
@@ -24,8 +27,8 @@ import {
     setPersonalActiveQuest,
     rollPersonalQuest,
     getUserPersonalActiveQuests,
-    type ActiveQuestDTO,
 } from "@/app/lib/personal-quest-actions";
+import type { ActiveQuestDTO } from "@/lib/personal-quests-core";
 import { completeQuest, dropQuest } from "@/app/lib/quest-actions";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -47,6 +50,35 @@ interface PersonalQuestHubProps {
 
 export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQuestHubProps) {
     const router = useRouter();
+    const { data: session } = useSession();
+    const { theme: providerTheme } = useTheme();
+    const [domTheme, setDomTheme] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (typeof document === "undefined") return;
+        const readTheme = () => {
+            const attr =
+                document.documentElement.getAttribute("data-theme") ||
+                document.querySelector("[data-theme]")?.getAttribute("data-theme");
+            if (attr) setDomTheme(attr);
+        };
+        readTheme();
+        const observer = new MutationObserver(readTheme);
+        observer.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ["data-theme"],
+        });
+        const scopedRoot = document.querySelector("[data-theme]");
+        if (scopedRoot && scopedRoot !== document.documentElement) {
+            observer.observe(scopedRoot, {
+                attributes: true,
+                attributeFilter: ["data-theme"],
+            });
+        }
+        return () => observer.disconnect();
+    }, []);
+
+    const equippedTheme = domTheme || providerTheme || session?.user?.equipped_theme || "cyberpunk";
 
     const [questType, setQuestType] = useState<QuestType>("MAIN");
     const [mode, setMode] = useState<"DIRECT" | "ROULETTE">("DIRECT");
@@ -64,6 +96,7 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
     // Roleta Solo
     const [soloCandidates, setSoloCandidates] = useState<GameSearchResult[]>([]);
     const [isRolling, setIsRolling] = useState(false);
+    const [cycleText, setCycleText] = useState("");
     const rollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const isMountedRef = useRef(true);
 
@@ -78,9 +111,11 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
         };
     }, []);
 
-    // Modal de Drop / Abandono
+    // Modal de Drop / Abandono & Modal de Conclusão
     const [isDropModalOpen, setIsDropModalOpen] = useState(false);
     const [isDropping, setIsDropping] = useState(false);
+    const [isCompleteModalOpen, setIsCompleteModalOpen] = useState(false);
+    const [isCompleting, setIsCompleting] = useState(false);
 
     // Feedback
     const [feedback, setFeedback] = useState<{ success?: boolean; message?: string } | null>(null);
@@ -88,12 +123,16 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
     // Carregar quests ativas
     const reloadActiveQuests = useCallback(async () => {
         try {
-            const data = await getUserPersonalActiveQuests(currentUserId);
+            const data = await getUserPersonalActiveQuests();
             setActiveQuests(data);
         } catch (err) {
             console.error("Erro ao carregar quests ativas:", err);
+            setFeedback({
+                success: false,
+                message: "Não foi possível carregar suas quests ativas. Tente recarregar a página.",
+            });
         }
-    }, [currentUserId]);
+    }, []);
 
     useEffect(() => {
         reloadActiveQuests();
@@ -163,13 +202,14 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
 
         setIsRolling(true);
         setFeedback(null);
+        setCycleText(soloCandidates[0]?.nome ?? "");
 
         if (rollIntervalRef.current) {
             clearInterval(rollIntervalRef.current);
             rollIntervalRef.current = null;
         }
 
-        // Animação de roleta
+        // Animação de roleta usando RandomizerRollOverlay temático (UX03-2 A)
         let counter = 0;
         const totalSpins = 20;
         rollIntervalRef.current = setInterval(() => {
@@ -182,6 +222,7 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
             }
 
             counter++;
+            setCycleText(soloCandidates[counter % soloCandidates.length]?.nome ?? "");
 
             if (counter >= totalSpins) {
                 if (rollIntervalRef.current) {
@@ -230,17 +271,23 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
             } finally {
                 if (isMountedRef.current) {
                     setIsRolling(false);
+                    setCycleText("");
                 }
             }
         };
     };
 
     const handleCompleteCurrentQuest = async () => {
-        if (!activeQuest) return;
+        if (!activeQuest || isCompleting) return;
+        setIsCompleting(true);
         try {
             const res = await completeQuest(activeQuest.gameId);
             if (res.success) {
-                setFeedback({ success: true, message: `🏆 Parabéns! "${activeQuest.title}" foi marcado como Concluído!` });
+                setFeedback({
+                    success: true,
+                    message: `Parabéns! "${activeQuest.title}" foi marcado como concluído.`,
+                });
+                setIsCompleteModalOpen(false);
                 await reloadActiveQuests();
                 router.refresh();
             } else {
@@ -248,6 +295,8 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
             }
         } catch {
             setFeedback({ success: false, message: "Erro inesperado ao concluir quest." });
+        } finally {
+            setIsCompleting(false);
         }
     };
 
@@ -282,14 +331,14 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                 <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
                     <div className="space-y-2">
                         <div className="flex items-center gap-2.5">
-                            <span className="rounded-md border border-theme-primary/50 bg-theme-primary/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-theme-primary">
+                            <span className="rounded-md border border-primary/50 bg-primary/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-primary">
                                 Hub de Quests Pessoais
                             </span>
                             <span className="text-xs font-bold text-zinc-400 uppercase tracking-widest">
                                 • Jogador: {currentUserName}
                             </span>
                         </div>
-                        <h1 className="text-2xl sm:text-4xl font-black uppercase tracking-tight text-white drop-shadow-md">
+                        <h1 className="text-balance text-2xl sm:text-4xl font-black uppercase tracking-tight text-white drop-shadow-md">
                             {activeQuest ? "Quest Ativa em Andamento" : "Escolha sua Próxima Aventura"}
                         </h1>
                         <p className="text-xs sm:text-base text-zinc-400 max-w-2xl font-medium">
@@ -300,7 +349,7 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                     </div>
 
                     {/* Switcher Main Quest vs Side Quest (Dual-Paradigm 2x1) */}
-                    <div className="flex rounded-xl border border-zinc-800 bg-zinc-900/90 p-1.5 shadow-inner shrink-0">
+                    <div className="grid grid-cols-2 w-full md:w-auto md:inline-flex rounded-xl border border-zinc-800 bg-zinc-900/90 p-1.5 shadow-inner shrink-0 gap-1">
                         <button
                             type="button"
                             onClick={() => {
@@ -308,14 +357,15 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                                 setFeedback(null);
                             }}
                             className={cn(
-                                "flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs sm:text-sm font-bold uppercase tracking-wider transition-all min-h-[44px]",
+                                "no-theme flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 sm:px-4 py-2.5 text-center text-xs sm:text-sm font-bold uppercase tracking-wider transition-[background-color,border-color,color,box-shadow]",
                                 questType === "MAIN"
                                     ? "border border-amber-500/50 bg-amber-500/20 text-amber-300 shadow-[0_0_15px_rgba(245,158,11,0.25)]"
-                                    : "text-zinc-400 hover:text-zinc-200"
+                                    : "border border-transparent text-zinc-400 hover:text-zinc-200"
                             )}
                         >
-                            <Swords className="h-4 w-4" />
-                            Main Quest {activeQuests.activeMain && <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />}
+                            <Swords className="h-4 w-4 shrink-0" />
+                            <span>Main Quest</span>
+                            {activeQuests.activeMain && <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse motion-reduce:animate-none" />}
                         </button>
                         <button
                             type="button"
@@ -324,45 +374,46 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                                 setFeedback(null);
                             }}
                             className={cn(
-                                "flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs sm:text-sm font-bold uppercase tracking-wider transition-all min-h-[44px]",
+                                "no-theme flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 sm:px-4 py-2.5 text-center text-xs sm:text-sm font-bold uppercase tracking-wider transition-[background-color,border-color,color,box-shadow]",
                                 questType === "SIDE"
                                     ? "border border-emerald-500/50 bg-emerald-500/20 text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.25)]"
-                                    : "text-zinc-400 hover:text-zinc-200"
+                                    : "border border-transparent text-zinc-400 hover:text-zinc-200"
                             )}
                         >
-                            <Compass className="h-4 w-4" />
-                            Side Quest {activeQuests.activeSide && <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />}
+                            <Compass className="h-4 w-4 shrink-0" />
+                            <span>Side Quest</span>
+                            {activeQuests.activeSide && <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse motion-reduce:animate-none" />}
                         </button>
                     </div>
                 </div>
 
                 {/* Sub-abas apenas quando o slot NÃO estiver ocupado */}
                 {!activeQuest && (
-                    <div className="mt-6 flex gap-3 border-t border-zinc-800/80 pt-6">
+                    <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 sm:inline-grid gap-3 w-full sm:w-auto border-t border-zinc-800/80 pt-6">
                         <button
                             type="button"
                             onClick={() => setMode("DIRECT")}
                             className={cn(
-                                "flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold uppercase tracking-wider transition-all min-h-[44px]",
+                                "no-theme flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold uppercase tracking-wider transition-[background-color,border-color,color,box-shadow]",
                                 mode === "DIRECT"
-                                    ? "border border-[#bd0df2] bg-[#bd0df2]/20 text-[#bd0df2] shadow-[0_0_15px_rgba(189,13,242,0.3)]"
-                                    : "border border-transparent text-zinc-500 hover:text-zinc-300"
+                                    ? "border border-primary bg-primary/20 text-primary shadow-[0_0_15px_var(--theme-glow)]"
+                                    : "border border-transparent text-zinc-400 hover:text-zinc-200"
                             )}
                         >
-                            <Sparkles className="h-4 w-4" />
+                            <Sparkles className="h-4 w-4 shrink-0" />
                             Seleção Direta (1 Clique)
                         </button>
                         <button
                             type="button"
                             onClick={() => setMode("ROULETTE")}
                             className={cn(
-                                "flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold uppercase tracking-wider transition-all min-h-[44px]",
+                                "no-theme flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold uppercase tracking-wider transition-[background-color,border-color,color,box-shadow]",
                                 mode === "ROULETTE"
-                                    ? "border border-cyan-500 bg-cyan-500/20 text-cyan-300 shadow-[0_0_15px_rgba(6,182,212,0.3)]"
-                                    : "border border-transparent text-zinc-500 hover:text-zinc-300"
+                                    ? "border border-secondary bg-secondary/20 text-secondary shadow-[0_0_15px_var(--theme-glow)]"
+                                    : "border border-transparent text-zinc-400 hover:text-zinc-200"
                             )}
                         >
-                            <Dices className="h-4 w-4" />
+                            <Dices className="h-4 w-4 shrink-0" />
                             Roleta de Sorteio Solo
                         </button>
                     </div>
@@ -372,18 +423,20 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
             {/* Feedback Alert */}
             {feedback && (
                 <div
+                    role={feedback.success ? "status" : "alert"}
+                    aria-live="polite"
                     className={cn(
-                        "flex items-center justify-between rounded-xl border p-4 backdrop-blur-md animate-fade-in",
+                        "flex items-center justify-between gap-3 rounded-xl border p-4 backdrop-blur-md animate-fade-in motion-reduce:animate-none",
                         feedback.success
                             ? "border-emerald-500/60 bg-emerald-950/30 text-emerald-300 shadow-[0_0_20px_rgba(16,185,129,0.2)]"
                             : "border-red-500/60 bg-red-950/30 text-red-300 shadow-[0_0_20px_rgba(239,68,68,0.2)]"
                     )}
                 >
-                    <div className="flex items-center gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
                         {feedback.success ? (
-                            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
+                            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
                         ) : (
-                            <ShieldAlert className="h-5 w-5 shrink-0 text-red-400" />
+                            <ShieldAlert className="h-5 w-5 shrink-0 text-red-400" aria-hidden="true" />
                         )}
                         <span className="text-xs sm:text-sm font-bold">{feedback.message}</span>
                     </div>
@@ -391,10 +444,10 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                     {feedback.success && (
                         <Link
                             href="/"
-                            className="flex items-center gap-2 rounded-lg bg-emerald-600/30 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-emerald-200 hover:bg-emerald-600/50 transition-colors"
+                            className="flex min-h-11 sm:min-h-9 shrink-0 items-center gap-2 rounded-lg bg-emerald-600/30 px-3.5 py-2 text-xs font-bold uppercase tracking-wider text-emerald-200 hover:bg-emerald-600/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors"
                         >
                             Ir para o Hub
-                            <ArrowRight className="h-3.5 w-3.5" />
+                            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                         </Link>
                     )}
                 </div>
@@ -404,7 +457,7 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
             {activeQuest ? (
                 <div className="relative overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950/90 p-6 sm:p-8 backdrop-blur-xl">
                     <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
-                        <div className="flex items-center gap-5 min-w-0">
+                        <div className="flex items-center gap-4 sm:gap-5 min-w-0 w-full">
                             <div className="relative h-32 w-24 shrink-0 overflow-hidden rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
                                 <Image
                                     src={activeQuest.coverUrl || "/placeholder-game.jpg"}
@@ -419,13 +472,13 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                             </div>
 
                             <div className="flex flex-col gap-2 min-w-0">
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                                     <span className="flex items-center gap-1 text-xs font-black uppercase tracking-wider text-amber-400">
-                                        <Lock className="h-3.5 w-3.5" />
+                                        <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                                         Slot Ocupado ({questType === "MAIN" ? "Main Quest" : "Side Quest"})
                                     </span>
                                     {activeQuest.hltbTime && (
-                                        <span className="text-xs font-bold text-zinc-500 font-mono">
+                                        <span className="text-xs font-bold text-zinc-500 font-mono tabular-nums">
                                             • {activeQuest.hltbTime}h HLTB
                                         </span>
                                     )}
@@ -435,14 +488,21 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                                     {activeQuest.title}
                                 </h2>
 
-                                <div className="flex items-center gap-3">
-                                    <div className="w-40 bg-zinc-800 rounded-full h-2 overflow-hidden">
+                                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                                    <div
+                                        role="progressbar"
+                                        aria-valuenow={activeQuest.progressPercentage}
+                                        aria-valuemin={0}
+                                        aria-valuemax={100}
+                                        aria-label={`Progresso de ${activeQuest.title}`}
+                                        className="w-full max-w-40 bg-zinc-800 rounded-full h-2 overflow-hidden"
+                                    >
                                         <div
                                             className="h-full bg-gradient-to-r from-amber-400 to-yellow-500 rounded-full"
                                             style={{ width: `${activeQuest.progressPercentage}%` }}
                                         />
                                     </div>
-                                    <span className="text-xs font-mono font-bold text-zinc-300">
+                                    <span className="text-xs font-mono font-bold text-zinc-300 tabular-nums whitespace-nowrap">
                                         {activeQuest.progressPercentage}% concluído
                                     </span>
                                 </div>
@@ -453,28 +513,33 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                         <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
                             <Link
                                 href="/board"
-                                className="flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900/80 px-4 py-3 text-xs font-black uppercase tracking-wider text-zinc-200 hover:border-zinc-500 hover:bg-zinc-800 transition-all min-h-[48px]"
+                                className="flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900/80 px-4 py-3 text-xs font-black uppercase tracking-wider text-zinc-200 hover:border-zinc-500 hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-[border-color,background-color,color] min-h-[48px]"
                             >
-                                <Scroll className="h-4 w-4 text-[#bd0df2]" />
+                                <Scroll className="h-4 w-4 text-primary" aria-hidden="true" />
                                 Mural de Contratos
                             </Link>
 
                             <Button
                                 type="button"
-                                onClick={handleCompleteCurrentQuest}
-                                className="flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-xs font-black uppercase tracking-wider text-white shadow-[0_0_15px_rgba(16,185,129,0.4)] hover:bg-emerald-500 transition-all min-h-[48px]"
+                                onClick={() => setIsCompleteModalOpen(true)}
+                                disabled={isCompleting}
+                                className="no-theme flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-xs font-black uppercase tracking-wider text-white shadow-[0_0_15px_rgba(16,185,129,0.4)] hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 transition-[background-color,box-shadow,transform] min-h-[48px]"
                             >
-                                <CheckCircle2 className="h-4 w-4" />
-                                Concluir Quest (100%)
+                                {isCompleting ? (
+                                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                                ) : (
+                                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                                )}
+                                {isCompleting ? "Concluindo…" : "Concluir Quest (100%)"}
                             </Button>
 
                             <Button
                                 type="button"
                                 variant="outline"
                                 onClick={() => setIsDropModalOpen(true)}
-                                className="flex items-center gap-2 rounded-xl border-red-500/40 bg-red-950/30 px-4 py-3 text-xs font-black uppercase tracking-wider text-red-300 hover:bg-red-950/60 hover:border-red-500/80 transition-all min-h-[48px]"
+                                className="no-theme flex items-center gap-2 rounded-xl border-red-500/40 bg-red-950/30 px-4 py-3 text-xs font-black uppercase tracking-wider text-red-300 hover:bg-red-950/60 hover:border-red-500/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 transition-[border-color,background-color,color] min-h-[48px]"
                             >
-                                <XCircle className="h-4 w-4 text-red-400" />
+                                <XCircle className="h-4 w-4 text-red-400" aria-hidden="true" />
                                 Dropar Quest
                             </Button>
                         </div>
@@ -523,7 +588,7 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                                                 <h3 className="text-base font-black text-white truncate">
                                                     {directGame.nome}
                                                 </h3>
-                                                <span className="text-xs font-bold text-theme-primary uppercase">
+                                                <span className="text-xs font-bold text-primary uppercase">
                                                     {questType === "MAIN" ? "Campanha Principal" : "Campanha Secundária"}
                                                 </span>
                                             </div>
@@ -533,9 +598,9 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                                             type="button"
                                             onClick={handleActivateDirect}
                                             disabled={isActivatingDirect}
-                                            className="w-full h-12 bg-theme-primary hover:bg-theme-primary/90 text-white font-black uppercase tracking-wider text-xs sm:text-sm shadow-[0_0_20px_var(--theme-glow)] transition-all active:scale-98"
+                                            className="no-theme w-full h-12 bg-primary hover:bg-primary/90 text-primary-foreground font-black uppercase tracking-wider text-xs sm:text-sm shadow-[0_0_20px_var(--theme-glow)] transition-[background-color,transform] active:scale-98"
                                         >
-                                            {isActivatingDirect ? "Ativando Quest..." : `Ativar como Minha ${questType === "MAIN" ? "Main Quest" : "Side Quest"}`}
+                                            {isActivatingDirect ? "Ativando Quest…" : `Ativar como Minha ${questType === "MAIN" ? "Main Quest" : "Side Quest"}`}
                                         </Button>
                                     </div>
                                 ) : (
@@ -556,7 +621,7 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                             <div className="rounded-2xl border border-theme/40 bg-theme-card/85 p-6 backdrop-blur-xl space-y-4">
                                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                                     <div>
-                                        <h2 className="text-base sm:text-lg font-bold uppercase tracking-wide text-zinc-200">
+                                        <h2 className="text-base sm:text-lg font-bold uppercase tracking-wide text-zinc-200 tabular-nums">
                                             Adicionar Jogos ao Pote Solo ({soloCandidates.length}/4)
                                         </h2>
                                         <p className="text-xs text-zinc-400">
@@ -568,10 +633,10 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                                         type="button"
                                         onClick={handleRollSolo}
                                         disabled={soloCandidates.length < 2 || isRolling}
-                                        className="h-12 px-6 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-black uppercase tracking-wider text-xs sm:text-sm shadow-[0_0_20px_rgba(6,182,212,0.4)] transition-all active:scale-98"
+                                        className="no-theme h-12 px-6 bg-secondary hover:bg-secondary/90 text-secondary-foreground font-black uppercase tracking-wider text-xs sm:text-sm shadow-[0_0_20px_var(--theme-glow)] transition-[background-color,transform,opacity] active:scale-98 disabled:opacity-50"
                                     >
-                                        <Dices className="h-4 w-4 mr-2" />
-                                        {isRolling ? "Sorteando..." : "Girar Roleta Solo"}
+                                        <Dices className="h-4 w-4 mr-2" aria-hidden="true" />
+                                        {isRolling ? "Sorteando…" : "Girar Roleta Solo"}
                                     </Button>
                                 </div>
 
@@ -589,7 +654,7 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                                 {soloCandidates.map((candidate, index) => (
                                     <div
                                         key={candidate.id || index}
-                                        className="group relative flex flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 hover:border-zinc-700 transition-all"
+                                        className="group relative flex flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 hover:border-zinc-700 transition-colors"
                                     >
                                         <div className="relative aspect-[3/4] w-full overflow-hidden rounded-lg bg-zinc-800 border border-zinc-800">
                                             <Image
@@ -602,13 +667,14 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                                             <button
                                                 type="button"
                                                 onClick={() => handleRemoveSoloCandidate(index)}
-                                                className="absolute right-2 top-2 rounded-full bg-black/80 p-1.5 text-zinc-400 hover:text-red-400 hover:bg-black transition-colors"
+                                                className="no-theme absolute right-2 top-2 flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-black/80 text-zinc-300 hover:text-red-400 hover:bg-black transition-colors"
                                                 title="Remover"
+                                                aria-label={`Remover ${candidate.nome}`}
                                             >
-                                                <Trash2 className="h-3.5 w-3.5" />
+                                                <Trash2 className="h-4 w-4" />
                                             </button>
                                         </div>
-                                        <span className="mt-2 text-xs font-bold text-zinc-200 truncate">
+                                        <span className="mt-2 text-sm font-bold text-zinc-200 truncate">
                                             {candidate.nome}
                                         </span>
                                     </div>
@@ -632,9 +698,51 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                 </>
             )}
 
+            {/* Modal de Confirmação para Concluir Quest (UX03) */}
+            <Dialog open={isCompleteModalOpen} onOpenChange={setIsCompleteModalOpen}>
+                <DialogContent className="overscroll-contain rounded-2xl border border-emerald-500/40 bg-zinc-950 p-6 sm:max-w-md">
+                    <DialogHeader className="space-y-2">
+                        <DialogTitle className="text-lg font-black text-white uppercase">
+                            Concluir Quest (100%)?
+                        </DialogTitle>
+                        <DialogDescription className="text-xs sm:text-sm text-zinc-400">
+                            {activeQuest
+                                ? `Tem certeza que deseja marcar "${activeQuest.title}" como concluído? O slot será liberado para uma nova aventura.`
+                                : "Tem certeza que deseja concluir esta quest?"}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter className="mt-6 flex flex-row justify-end gap-2.5">
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            onClick={() => setIsCompleteModalOpen(false)}
+                            disabled={isCompleting}
+                            className="no-theme min-h-11 sm:min-h-10 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        >
+                            Cancelar
+                        </Button>
+                        <Button
+                            type="button"
+                            onClick={handleCompleteCurrentQuest}
+                            disabled={isCompleting}
+                            className="no-theme min-h-11 sm:min-h-10 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-black uppercase tracking-wider text-white shadow-[0_0_15px_rgba(16,185,129,0.4)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                        >
+                            {isCompleting ? (
+                                <>
+                                    <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                                    Concluindo…
+                                </>
+                            ) : (
+                                "Confirmar Conclusão"
+                            )}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
             {/* Modal de Confirmação para Dropar Quest */}
             <Dialog open={isDropModalOpen} onOpenChange={setIsDropModalOpen}>
-                <DialogContent className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6 sm:max-w-md">
+                <DialogContent className="overscroll-contain rounded-2xl border border-zinc-800 bg-zinc-950 p-6 sm:max-w-md">
                     <DialogHeader className="space-y-2">
                         <DialogTitle className="text-lg font-black text-white uppercase">
                             Tem certeza que deseja dropar esta quest?
@@ -651,22 +759,24 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                     </DialogHeader>
                     <DialogFooter className="mt-6 flex flex-row justify-end gap-2.5">
                         <Button
+                            type="button"
                             variant="ghost"
                             onClick={() => setIsDropModalOpen(false)}
-                            className="rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-400 hover:text-white"
+                            className="no-theme min-h-11 sm:min-h-10 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-300 hover:text-white"
                         >
                             Cancelar
                         </Button>
                         <Button
+                            type="button"
                             variant="destructive"
                             onClick={handleConfirmDrop}
                             disabled={isDropping}
-                            className="rounded-xl bg-red-600 hover:bg-red-700 px-4 py-2 text-xs font-black uppercase tracking-wider text-white shadow-[0_0_15px_rgba(220,38,38,0.4)]"
+                            className="no-theme min-h-11 sm:min-h-10 rounded-xl bg-red-600 hover:bg-red-700 px-4 py-2 text-xs font-black uppercase tracking-wider text-white shadow-[0_0_15px_rgba(220,38,38,0.4)]"
                         >
                             {isDropping ? (
                                 <>
-                                    <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                                    Dropando...
+                                    <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                                    Dropando…
                                 </>
                             ) : (
                                 "Confirmar Drop"
@@ -675,6 +785,13 @@ export function PersonalQuestHub({ currentUserId, currentUserName }: PersonalQue
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+
+            {/* Overlay Temático da Roleta Solo (UX03-2 A) */}
+            <RandomizerRollOverlay
+                isRolling={isRolling}
+                equippedTheme={equippedTheme}
+                cycleText={cycleText}
+            />
         </div>
     );
 }

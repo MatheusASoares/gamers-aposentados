@@ -3,12 +3,11 @@ import { RandomizerClient } from "@/components/game/RandomizerClient";
 import { PersonalQuestHub } from "@/components/game/PersonalQuestHub";
 import { auth } from "@/auth";
 import { redirect } from "next/navigation";
-import { isGuildMaster } from "@/lib/permissions";
 import { getActiveGuild } from "@/app/lib/guild-actions";
 
 export const metadata: Metadata = {
     title: "Randomizer | Gamers Aposentados",
-    description: "Sorteie o próximo jogo da sua backlog proporcionalmente entre os membros da guilda.",
+    description: "Sorteie o próximo jogo do seu backlog proporcionalmente entre os membros da guilda.",
 };
 
 export default async function RandomizerPage() {
@@ -19,26 +18,27 @@ export default async function RandomizerPage() {
     }
 
     const activeGuild = await getActiveGuild();
-    const isMaster = isGuildMaster(session.user);
-    const isGuildActiveMember = activeGuild
-        ? activeGuild.members.some((m) => m.userId === session.user.id && m.isActive)
-        : isMaster;
+    const isGuildActiveMember = Boolean(
+        activeGuild &&
+            activeGuild.myIsActive &&
+            activeGuild.members.some((m) => m.userId === session.user.id && m.isActive),
+    );
 
-    const canAddGames = isGuildActiveMember || isMaster;
-    const isLeader = activeGuild?.myRole === "LEADER" || isMaster;
+    const canAddGames = isGuildActiveMember;
+    const isLeader = Boolean(isGuildActiveMember && activeGuild?.myRole === "LEADER");
 
     return (
-        <main className="w-full">
+        <section aria-label="Randomizer e Quests" className="w-full">
             <div className="mx-auto max-w-[1920px] px-4 sm:px-6 py-6 md:px-8 lg:px-12">
                 {!canAddGames ? (
                     <PersonalQuestHub
                         currentUserId={session.user.id}
-                        currentUserName={session.user.name || session.user.username || "Player"}
+                        currentUserName={session.user.name || session.user.username || "Jogador"}
                     />
                 ) : (
                     <RandomizerClient
                         currentUserId={session.user.id}
-                        currentUserName={session.user.name || session.user.username || "Player"}
+                        currentUserName={session.user.name || session.user.username || "Jogador"}
                         currentUserEmail={session.user.email || ""}
                         canAddGames={canAddGames}
                         isLeader={isLeader}
@@ -67,6 +67,6 @@ export default async function RandomizerPage() {
                     />
                 )}
             </div>
-        </main>
+        </section>
     );
 }

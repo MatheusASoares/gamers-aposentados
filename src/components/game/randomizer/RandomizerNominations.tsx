@@ -67,38 +67,40 @@ export function RandomizerNominations({
     setAddingGame,
     setIsEditing,
 }: RandomizerNominationsProps) {
+    const safeOtherUserName = otherUserName?.trim() || "Outro Jogador";
+
     return (
         <div className="flex flex-col gap-6">
             {/* Active Guild Badge Info */}
             {activeGuild && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-theme/40 bg-theme-card/85 p-3.5 sm:px-5 sm:py-3.5 backdrop-blur-xl shadow-lg">
-                    <div className="flex items-center gap-3">
-                        <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-theme-primary/50 bg-theme-primary/20 text-theme-primary shadow-[0_0_12px_var(--theme-glow)]">
-                            <Shield className="h-5 w-5" />
+                    <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-theme-primary/50 bg-theme-primary/20 text-theme-primary shadow-[0_0_12px_var(--theme-glow)]">
+                            <Shield className="h-5 w-5" aria-hidden="true" />
                         </div>
-                        <div className="flex items-center gap-2">
-                            <span className="text-sm sm:text-base font-black uppercase tracking-wider text-white">
+                        <div className="flex min-w-0 items-center gap-2">
+                            <span className="truncate text-sm sm:text-base font-black uppercase tracking-wider text-white">
                                 {activeGuild.name}
                             </span>
-                            <span className="rounded-lg border border-amber-400/50 bg-amber-950/50 px-2 py-0.5 text-xs font-black text-amber-300 shadow-sm">
+                            <span className="shrink-0 rounded-lg border border-amber-400/50 bg-amber-950/50 px-2 py-0.5 text-xs font-black text-amber-300 shadow-sm tabular-nums">
                                 Nv {activeGuild.level}
                             </span>
                         </div>
                     </div>
-                    <span className="text-xs font-bold text-zinc-300 bg-black/40 border border-theme/30 px-3 py-1.5 rounded-xl">
-                        👥 {activeGuild.activeMembers.length}{" "}
+                    <span className="text-xs font-bold text-zinc-300 bg-black/40 border border-theme/30 px-3 py-1.5 rounded-xl tabular-nums">
+                        {activeGuild.activeMembers.length}{" "}
                         {activeGuild.activeMembers.length === 1 ? "membro ativo" : "membros ativos"} •{" "}
                         {maxPerPerson} indicações/membro
                     </span>
                 </div>
             )}
 
-            <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold tracking-widest text-[#bd0df2]/80 uppercase">
-                    Candidates Pool
+            <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold tracking-widest text-primary/90 uppercase">
+                    Pote de Indicações
                 </h3>
-                <span className="text-sm font-black tracking-widest text-[#bd0df2] drop-shadow-[0_0_8px_rgba(189,13,242,0.3)]">
-                    {totalGames}/{requiredTotal} SELECTED
+                <span className="text-sm font-black tracking-widest text-primary tabular-nums">
+                    {totalGames}/{requiredTotal} SELECIONADOS
                 </span>
             </div>
 
@@ -106,12 +108,12 @@ export function RandomizerNominations({
             <div
                 className={`glass-card border border-theme bg-theme-card flex flex-col gap-4 rounded-2xl p-6 shadow-2xl backdrop-blur-md transition-colors ${addingGame ? "relative z-50" : "relative z-10"}`}
             >
-                <div className="mb-2 flex items-center justify-between">
-                    <span className="text-sm font-black tracking-widest text-[#bd0df2] uppercase drop-shadow-[0_0_8px_rgba(189,13,242,0.3)]">
-                        {currentUserName}&apos;s Choices
+                <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="min-w-0 truncate text-sm font-black tracking-widest text-primary uppercase">
+                        Escolhas de {currentUserName}
                     </span>
-                    <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-zinc-500">
+                    <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-sm font-bold text-zinc-500 tabular-nums">
                             {mySelections.length}/{maxPerPerson}
                         </span>
                         {canAddGames && !winner && (
@@ -119,20 +121,24 @@ export function RandomizerNominations({
                                 {isEditing ? (
                                     <div className="flex items-center gap-1">
                                         <button
+                                            type="button"
                                             onClick={onCancelEditing}
-                                            className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-white"
-                                            title="Cancelar"
+                                            className="no-theme flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                            title="Cancelar edição"
+                                            aria-label="Cancelar edição"
                                         >
-                                            <X className="h-4 w-4" />
+                                            <X className="h-4 w-4" aria-hidden="true" />
                                         </button>
                                     </div>
                                 ) : mySelections.length > 0 ? (
                                     <button
+                                        type="button"
                                         onClick={onStartEditing}
-                                        className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-white"
+                                        className="no-theme flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                                         title="Editar seleções"
+                                        aria-label="Editar seleções"
                                     >
-                                        <Pencil className="h-4 w-4" />
+                                        <Pencil className="h-4 w-4" aria-hidden="true" />
                                     </button>
                                 ) : null}
                             </>
@@ -143,7 +149,7 @@ export function RandomizerNominations({
                 {mySelections.map((c, index) => (
                     <div
                         key={c.id + "-" + index}
-                        className="group relative flex items-center overflow-hidden rounded-xl border border-white/5 bg-zinc-950/50 p-3 shadow-inner transition-all duration-300 hover:border-[#bd0df2]/40 hover:bg-[#bd0df2]/5 hover:shadow-[0_0_20px_rgba(189,13,242,0.1)]"
+                        className="group relative flex min-w-0 items-center overflow-hidden rounded-xl border border-white/5 bg-zinc-950/50 p-3 shadow-inner transition-[border-color,background-color,box-shadow] duration-300 hover:border-primary/40 hover:bg-primary/5 hover:shadow-[0_0_20px_var(--theme-glow)]"
                     >
                         <div className="relative mr-4 h-16 w-12 shrink-0 overflow-hidden rounded border border-white/5 bg-zinc-900">
                             {c.imageUrl && (
@@ -157,7 +163,7 @@ export function RandomizerNominations({
                                 />
                             )}
                         </div>
-                        <h4 className="flex-1 truncate text-sm font-black tracking-wide text-white lg:text-base">
+                        <h4 className="min-w-0 flex-1 truncate text-sm font-black tracking-wide text-white lg:text-base">
                             {c.nome}
                         </h4>
                         <HltbBadge
@@ -167,16 +173,17 @@ export function RandomizerNominations({
                                 refreshingTitles.has(c.nome)
                             }
                             onRefresh={() => onRefreshHltb(c.nome)}
-                            className="mr-2"
+                            className="mr-2 shrink-0"
                         />
                         {isEditing && (
                             <button
+                                type="button"
                                 onClick={() => onRemoveGame(index)}
-                                className="p-2 text-zinc-500 transition-colors hover:text-red-400"
-                                title="Remover jogo"
-                                aria-label="Remover jogo"
+                                className="no-theme flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                title={`Remover ${c.nome}`}
+                                aria-label={`Remover ${c.nome}`}
                             >
-                                <X className="h-5 w-5" />
+                                <X className="h-5 w-5" aria-hidden="true" />
                             </button>
                         )}
                     </div>
@@ -196,15 +203,16 @@ export function RandomizerNominations({
                         </div>
                     ) : (
                         <button
+                            type="button"
                             onClick={() => {
                                 if (!isEditing && savedSnapshot.length === 0) {
                                     setIsEditing(true);
                                 }
                                 setAddingGame(true);
                             }}
-                            className="w-full rounded-xl border border-dashed border-white/10 py-4 text-sm font-bold text-white/40 transition-all hover:border-white/30 hover:text-white/80"
+                            className="no-theme min-h-11 w-full rounded-xl border border-dashed border-white/15 py-3.5 text-sm font-bold text-white/60 transition-colors hover:border-primary/50 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                         >
-                            + ADD GAME
+                            + Adicionar Jogo
                         </button>
                     ))}
 
@@ -213,22 +221,23 @@ export function RandomizerNominations({
                     (isEditing ||
                         (savedSnapshot.length === 0 && mySelections.length > 0)) && (
                         <button
+                            type="button"
                             onClick={onSaveSelections}
                             disabled={isSaving}
                             className={cn(
-                                "mt-2 flex w-full items-center justify-center gap-2 rounded-xl py-3.5 text-xs font-black tracking-widest uppercase transition-all duration-300",
+                                "no-theme mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl py-3.5 text-xs font-black tracking-widest uppercase transition-[border-color,background-color,box-shadow,color] duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
                                 isSaving
-                                    ? "cursor-not-allowed border border-white/5 bg-zinc-900 text-zinc-500"
-                                    : "border border-[#bd0df2]/40 bg-[#bd0df2]/20 text-[#bd0df2] shadow-[0_0_15px_rgba(189,13,242,0.2)] hover:border-[#bd0df2]/60 hover:bg-[#bd0df2]/30 hover:shadow-[0_0_25px_rgba(189,13,242,0.4)]",
+                                    ? "cursor-not-allowed border border-white/10 bg-zinc-900 text-zinc-500"
+                                    : "border border-primary/50 bg-primary/20 text-primary shadow-[0_0_15px_var(--theme-glow)] hover:border-primary/70 hover:bg-primary/30",
                             )}
                         >
                             {isSaving ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
+                                <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                             ) : (
-                                <Save className="h-4 w-4" />
+                                <Save className="h-4 w-4" aria-hidden="true" />
                             )}
                             {isSaving
-                                ? "Salvando..."
+                                ? "Salvando…"
                                 : mySelections.length === 0
                                   ? "Limpar Seleções"
                                   : "Salvar Seleções"}
@@ -250,33 +259,33 @@ export function RandomizerNominations({
                                 key={member.userId}
                                 className="glass-card border border-theme bg-theme-card flex flex-col gap-4 rounded-2xl p-6 shadow-2xl backdrop-blur-md"
                             >
-                                <div className="mb-2 flex items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-sm font-black tracking-widest text-[#bd0df2] uppercase drop-shadow-[0_0_8px_rgba(189,13,242,0.3)]">
-                                            {member.name}&apos;s Choices
+                                <div className="mb-2 flex items-center justify-between gap-2">
+                                    <div className="flex min-w-0 items-center gap-2">
+                                        <span className="truncate text-sm font-black tracking-widest text-primary uppercase">
+                                            Escolhas de {member.name}
                                         </span>
                                         {member.role === "LEADER" && (
-                                            <span className="text-xs font-black text-amber-400 border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 rounded">
-                                                👑 Líder
+                                            <span className="shrink-0 text-xs font-black text-amber-400 border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 rounded">
+                                                Líder
                                             </span>
                                         )}
                                     </div>
-                                    <span className="text-sm font-bold text-zinc-500">
+                                    <span className="shrink-0 text-sm font-bold text-zinc-500 tabular-nums">
                                         {memberEntries.length}/{maxPerPerson}
                                     </span>
                                 </div>
 
                                 {memberEntries.length === 0 ? (
-                                    <div className="flex items-center justify-center rounded-xl border border-dashed border-white/5 bg-zinc-950/30 py-8">
+                                    <div className="flex items-center justify-center rounded-xl border border-dashed border-white/5 bg-zinc-950/30 py-8 px-4 text-center">
                                         <span className="text-xs font-bold tracking-widest text-zinc-600 uppercase">
-                                            Aguardando {member.name} selecionar...
+                                            Aguardando {member.name} selecionar…
                                         </span>
                                     </div>
                                 ) : (
                                     memberEntries.map((entry) => (
                                         <div
                                             key={entry.id}
-                                            className="group relative flex items-center overflow-hidden rounded-xl border border-white/5 bg-zinc-950/50 p-3 shadow-inner transition-all duration-300 hover:border-[#bd0df2]/40 hover:bg-[#bd0df2]/5 hover:shadow-[0_0_20px_rgba(189,13,242,0.1)]"
+                                            className="group relative flex min-w-0 items-center overflow-hidden rounded-xl border border-white/5 bg-zinc-950/50 p-3 shadow-inner transition-[border-color,background-color,box-shadow] duration-300 hover:border-primary/40 hover:bg-primary/5 hover:shadow-[0_0_20px_var(--theme-glow)]"
                                         >
                                             <div className="relative mr-4 h-16 w-12 shrink-0 overflow-hidden rounded border border-white/5 bg-zinc-900">
                                                 {entry.gameImageUrl && (
@@ -290,7 +299,7 @@ export function RandomizerNominations({
                                                     />
                                                 )}
                                             </div>
-                                            <h4 className="flex-1 truncate text-sm font-black tracking-wide text-white lg:text-base">
+                                            <h4 className="min-w-0 flex-1 truncate text-sm font-black tracking-wide text-white lg:text-base">
                                                 {entry.gameTitle}
                                             </h4>
                                             <HltbBadge
@@ -300,7 +309,7 @@ export function RandomizerNominations({
                                                     refreshingTitles.has(entry.gameTitle)
                                                 }
                                                 onRefresh={() => onRefreshHltb(entry.gameTitle)}
-                                                className="mr-2"
+                                                className="mr-2 shrink-0"
                                             />
                                         </div>
                                     ))
@@ -310,26 +319,26 @@ export function RandomizerNominations({
                     })
             ) : (
                 <div className="glass-card border border-theme bg-theme-card flex flex-col gap-4 rounded-2xl p-6 shadow-2xl backdrop-blur-md">
-                    <div className="mb-2 flex items-center justify-between">
-                        <span className="text-sm font-black tracking-widest text-[#bd0df2] uppercase drop-shadow-[0_0_8px_rgba(189,13,242,0.3)]">
-                            {otherUserName}&apos;s Choices
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                        <span className="min-w-0 truncate text-sm font-black tracking-widest text-primary uppercase">
+                            Escolhas de {safeOtherUserName}
                         </span>
-                        <span className="text-sm font-bold text-zinc-500">
+                        <span className="shrink-0 text-sm font-bold text-zinc-500 tabular-nums">
                             {otherSelections.length}/{maxPerPerson}
                         </span>
                     </div>
 
                     {otherSelections.length === 0 ? (
-                        <div className="flex items-center justify-center rounded-xl border border-dashed border-white/5 bg-zinc-950/30 py-8">
+                        <div className="flex items-center justify-center rounded-xl border border-dashed border-white/5 bg-zinc-950/30 py-8 px-4 text-center">
                             <span className="text-xs font-bold tracking-widest text-zinc-600 uppercase">
-                                Aguardando {otherUserName} selecionar...
+                                Aguardando {safeOtherUserName} selecionar…
                             </span>
                         </div>
                     ) : (
                         otherSelections.map((entry) => (
                             <div
                                 key={entry.id}
-                                className="group relative flex items-center overflow-hidden rounded-xl border border-white/5 bg-zinc-950/50 p-3 shadow-inner transition-all duration-300 hover:border-[#bd0df2]/40 hover:bg-[#bd0df2]/5 hover:shadow-[0_0_20px_rgba(189,13,242,0.1)]"
+                                className="group relative flex min-w-0 items-center overflow-hidden rounded-xl border border-white/5 bg-zinc-950/50 p-3 shadow-inner transition-[border-color,background-color,box-shadow] duration-300 hover:border-primary/40 hover:bg-primary/5 hover:shadow-[0_0_20px_var(--theme-glow)]"
                             >
                                 <div className="relative mr-4 h-16 w-12 shrink-0 overflow-hidden rounded border border-white/5 bg-zinc-900">
                                     {entry.gameImageUrl && (
@@ -343,7 +352,7 @@ export function RandomizerNominations({
                                         />
                                     )}
                                 </div>
-                                <h4 className="flex-1 truncate text-sm font-black tracking-wide text-white lg:text-base">
+                                <h4 className="min-w-0 flex-1 truncate text-sm font-black tracking-wide text-white lg:text-base">
                                     {entry.gameTitle}
                                 </h4>
                                 <HltbBadge
@@ -353,7 +362,7 @@ export function RandomizerNominations({
                                         refreshingTitles.has(entry.gameTitle)
                                     }
                                     onRefresh={() => onRefreshHltb(entry.gameTitle)}
-                                    className="mr-2"
+                                    className="mr-2 shrink-0"
                                 />
                             </div>
                         ))

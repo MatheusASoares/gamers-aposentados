@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { prisma } from "../src/lib/prisma";
-import { getRandomizerStatus } from "../src/app/lib/quest-actions";
+import { getRandomizerStatusCore as getRandomizerStatus } from "../src/lib/randomizer-status-core";
 
 test.describe("Multi-Tenancy: Randomizer Guild Isolation (Audit Bug 1.2)", () => {
     const timestamp = Date.now();
@@ -128,25 +128,40 @@ test.describe("Multi-Tenancy: Randomizer Guild Isolation (Audit Bug 1.2)", () =>
     });
 
     test.afterAll(async () => {
-        // Limpeza completa
-        await prisma.gameProgress.deleteMany({
-            where: { game_id: { in: [gameAId, gameBId] } },
-        });
-        await prisma.pool.deleteMany({
-            where: { id: { in: [poolAId, poolBId] } },
-        });
-        await prisma.game.deleteMany({
-            where: { id: { in: [gameAId, gameBId] } },
-        });
-        await prisma.guildMember.deleteMany({
-            where: { guild_id: { in: [guildAId, guildBId, guildEmptyId] } },
-        });
-        await prisma.guild.deleteMany({
-            where: { id: { in: [guildAId, guildBId, guildEmptyId] } },
-        });
-        await prisma.user.deleteMany({
-            where: { id: { in: [userA1Id, userA2Id, userB1Id] } },
-        });
+        // Limpeza completa protegida contra falhas parciais
+        const gameIds = [gameAId, gameBId].filter(Boolean);
+        const poolIds = [poolAId, poolBId].filter(Boolean);
+        const guildIds = [guildAId, guildBId, guildEmptyId].filter(Boolean);
+        const userIds = [userA1Id, userA2Id, userB1Id].filter(Boolean);
+
+        if (gameIds.length > 0) {
+            await prisma.gameProgress.deleteMany({
+                where: { game_id: { in: gameIds } },
+            });
+        }
+        if (poolIds.length > 0) {
+            await prisma.pool.deleteMany({
+                where: { id: { in: poolIds } },
+            });
+        }
+        if (gameIds.length > 0) {
+            await prisma.game.deleteMany({
+                where: { id: { in: gameIds } },
+            });
+        }
+        if (guildIds.length > 0) {
+            await prisma.guildMember.deleteMany({
+                where: { guild_id: { in: guildIds } },
+            });
+            await prisma.guild.deleteMany({
+                where: { id: { in: guildIds } },
+            });
+        }
+        if (userIds.length > 0) {
+            await prisma.user.deleteMany({
+                where: { id: { in: userIds } },
+            });
+        }
     });
 
     test("1. Isolamento Total: Quest ativa na Guilda A trava A, mas NÃO trava a Guilda B", async () => {

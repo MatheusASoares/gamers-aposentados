@@ -11,6 +11,7 @@ test.describe("Item 1.5 (Lote 1: 1.5.1–1.5.6) — Verificação Estrutural", (
     const poolSrc = readSrc("src/app/lib/pool-actions.ts");
     const guildSrc = readSrc("src/app/lib/guild-actions.ts");
     const actionsSrc = readSrc("src/app/lib/actions.ts");
+    const authValidationSrc = readSrc("src/lib/auth-validation.ts");
     const authSrc = readSrc("src/auth.ts");
 
     // 1.5.1: fallback dos Fundadores restrito a quando não há guildId
@@ -25,17 +26,12 @@ test.describe("Item 1.5 (Lote 1: 1.5.1–1.5.6) — Verificação Estrutural", (
     // 1.5.2: saveSelections bloqueia espectadores (!membership.is_active)
     const saveBlock = poolSrc.slice(
       poolSrc.indexOf("export async function saveSelections"),
-      poolSrc.indexOf("export async function removeEntry")
+      poolSrc.indexOf("export async function executeRoll")
     );
     expect(saveBlock).toContain("if (!membership.is_active)");
 
-    // 1.5.3: removeEntry usa lock FOR UPDATE na pool e checa pool.status !== "OPEN"
-    const removeBlock = poolSrc.slice(
-      poolSrc.indexOf("export async function removeEntry"),
-      poolSrc.indexOf("export async function executeRoll")
-    );
-    expect(removeBlock).toContain("SELECT id FROM pools WHERE id = ${entry.pool_id} FOR UPDATE");
-    expect(removeBlock).toContain('pool.status !== "OPEN"');
+    // 1.5.3: removeEntry (código morto sem consumidores em src/) foi removido na Fase 05 B1-1
+    expect(poolSrc).not.toContain("export async function removeEntry");
 
     // 1.5.4: insertSpecialGame usa lock na guilda, revalida quest ativa e marca is_special / is_special_release
     const insertSpecialBlock = poolSrc.slice(
@@ -55,7 +51,7 @@ test.describe("Item 1.5 (Lote 1: 1.5.1–1.5.6) — Verificação Estrutural", (
     expect(leaveBlock).toContain("único membro desta guilda");
 
     // 1.5.6: normalização .toLowerCase() e busca case-insensitive
-    expect(actionsSrc).toContain(".toLowerCase()");
+    expect(authValidationSrc).toContain(".toLowerCase()");
     expect(actionsSrc).toContain('mode: "insensitive"');
     expect(authSrc).toContain(".toLowerCase()");
     expect(authSrc).toContain('mode: "insensitive"');

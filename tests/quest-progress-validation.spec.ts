@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { prisma } from "../src/lib/prisma";
-import { updateQuestProgressSchema } from "../src/lib/quest-validation";
+import { questGameIdSchema, updateQuestProgressSchema } from "../src/lib/quest-validation";
 
 test.describe("Security: Quest Progress Input Validation (Audit 2.5 / CWE-20)", () => {
     test("updateQuestProgressSchema accepts valid integers between 0 and 100", () => {
@@ -86,6 +86,14 @@ test.describe("Security: Quest Progress Input Validation (Audit 2.5 / CWE-20)", 
 
         const undefVal = updateQuestProgressSchema.safeParse({ gameId: "valid_game_1", percentage: undefined });
         expect(undefVal.success).toBe(false);
+    });
+
+    test("questGameIdSchema accepts valid IDs and rejects blank or oversized values", () => {
+        expect(questGameIdSchema.safeParse("valid_game_1").success).toBe(true);
+        expect(questGameIdSchema.safeParse("  valid_game_1  ").data).toBe("valid_game_1");
+        expect(questGameIdSchema.safeParse("").success).toBe(false);
+        expect(questGameIdSchema.safeParse("   ").success).toBe(false);
+        expect(questGameIdSchema.safeParse("a".repeat(101)).success).toBe(false);
     });
 
     test("unauthenticated call to updateQuestProgress action is rejected", async ({ request }) => {

@@ -3,7 +3,10 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { auth } from "@/auth";
-import { resolveProgressQuestType } from "@/lib/quest-validation";
+import {
+    getUserPersonalQuestHistoryCore,
+    type PersonalQuestHistoryItem,
+} from "@/lib/personal-quests-core";
 
 export interface HistoryCandidate {
     id: string;
@@ -224,59 +227,6 @@ export async function getAvailableYears(targetGuildId?: string): Promise<number[
     }
 }
 
-export interface PersonalQuestHistoryItem {
-    id: string;
-    gameId: string;
-    title: string;
-    coverUrl: string | null;
-    artworkUrl: string | null;
-    questType: "MAIN_QUEST" | "SIDE_QUEST";
-    status: string; // COMPLETED, DROPPED, ACTIVE
-    progress_percentage: number;
-    hltbTime: number | null;
-    isPlatinum: boolean;
-    startDate: Date | null;
-    endDate: Date | null;
-    reviewRating?: number | null;
-}
-
 export async function getUserPersonalQuestHistory(userId: string): Promise<PersonalQuestHistoryItem[]> {
-    if (!userId) return [];
-    try {
-        const progresses = await prisma.gameProgress.findMany({
-            where: {
-                user_id: userId,
-                status: { in: ["COMPLETED", "DROPPED", "ACTIVE"] },
-            },
-            include: {
-                game: {
-                    include: {
-                        reviews: {
-                            where: { user_id: userId },
-                        },
-                    },
-                },
-            },
-            orderBy: { updated_at: "desc" },
-        });
-
-        return progresses.map((p) => ({
-            id: p.id,
-            gameId: p.game_id,
-            title: p.game.title,
-            coverUrl: p.game.cover_url,
-            artworkUrl: p.game.artwork_url,
-            questType: resolveProgressQuestType(p),
-            status: p.status,
-            progress_percentage: p.progress_percentage,
-            hltbTime: p.game.hltb_time,
-            isPlatinum: p.is_platinum,
-            startDate: p.start_date,
-            endDate: p.end_date,
-            reviewRating: p.game.reviews[0]?.rating || null,
-        }));
-    } catch (error) {
-        console.error("Error fetching personal quest history:", error);
-        return [];
-    }
+    return await getUserPersonalQuestHistoryCore(userId);
 }

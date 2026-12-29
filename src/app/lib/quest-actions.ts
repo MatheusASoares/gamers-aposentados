@@ -8,10 +8,12 @@ import { recalculateUserXPAndLevel } from "@/app/lib/xp-engine";
 import { recalculateUserGuildsXPAndLevelCore as recalculateUserGuildsXPAndLevel } from "@/lib/guild-gamification-sync";
 import { ensureUserContractProgress } from "@/services/notice-board-progression";
 import {
+    questGameIdSchema,
     updateQuestProgressSchema,
     resolveProgressQuestType,
     buildProgressQuestTypeWhere,
 } from "@/lib/quest-validation";
+import { getRandomizerStatusCore } from "@/lib/randomizer-status-core";
 
 export async function updateQuestProgress(
     gameId: string,
@@ -32,33 +34,40 @@ export async function updateQuestProgress(
 
     try {
         const result = await prisma.$transaction(async (tx) => {
-            const isCompleted = validPercentage === 100;
-
-            await tx.gameProgress.upsert({
+            const existing = await tx.gameProgress.findUnique({
                 where: {
                     user_id_game_id: {
                         user_id: session.user.id,
                         game_id: validGameId,
                     },
                 },
-                update: {
+            });
+
+            if (!existing) {
+                return {
+                    success: false,
+                    error: "Você não possui esta quest iniciada para atualizar progresso.",
+                };
+            }
+
+            const isCompleted = validPercentage === 100;
+
+            await tx.gameProgress.update({
+                where: { id: existing.id },
+                data: {
                     progress_percentage: validPercentage,
                     ...(isCompleted
                         ? { status: "COMPLETED", end_date: new Date() }
                         : { status: "ACTIVE", end_date: null }),
                 },
-                create: {
-                    user_id: session.user.id,
-                    game_id: validGameId,
-                    progress_percentage: validPercentage,
-                    status: isCompleted ? "COMPLETED" : "ACTIVE",
-                    start_date: new Date(),
-                    end_date: isCompleted ? new Date() : null,
-                },
             });
 
             return { success: true };
         });
+
+        if (!result.success) {
+            return result;
+        }
 
         await recalculateUserXPAndLevel(session.user.id);
         await recalculateUserGuildsXPAndLevel(session.user.id);
@@ -72,7 +81,7 @@ export async function updateQuestProgress(
         return result;
     } catch (e: unknown) {
         console.error("Error updating progress:", e);
-        return { success: false, error: e instanceof Error ? e.message : String(e) };
+        return { success: false, error: "Erro ao atualizar progresso da quest." };
     }
 }
 
@@ -80,32 +89,48 @@ export async function completeQuest(gameId: string): Promise<{ success: boolean;
     const session = await auth();
     if (!session?.user?.id) return { success: false, error: "Unauthorized" };
 
+    const gameIdValidation = questGameIdSchema.safeParse(gameId);
+    if (!gameIdValidation.success) {
+        return {
+            success: false,
+            error: gameIdValidation.error.issues[0]?.message || "ID do jogo inválido.",
+        };
+    }
+    const validGameId = gameIdValidation.data;
+
     try {
         const result = await prisma.$transaction(async (tx) => {
-            await tx.gameProgress.upsert({
+            const existing = await tx.gameProgress.findUnique({
                 where: {
                     user_id_game_id: {
                         user_id: session.user.id,
-                        game_id: gameId,
+                        game_id: validGameId,
                     },
                 },
-                update: {
+            });
+
+            if (!existing) {
+                return {
+                    success: false,
+                    error: "Você não possui esta quest ativa ou vinculada para concluir.",
+                };
+            }
+
+            await tx.gameProgress.update({
+                where: { id: existing.id },
+                data: {
                     progress_percentage: 100,
                     status: "COMPLETED",
-                    end_date: new Date(),
-                },
-                create: {
-                    user_id: session.user.id,
-                    game_id: gameId,
-                    progress_percentage: 100,
-                    status: "COMPLETED",
-                    start_date: new Date(),
                     end_date: new Date(),
                 },
             });
 
             return { success: true };
         });
+
+        if (!result.success) {
+            return result;
+        }
 
         await recalculateUserXPAndLevel(session.user.id);
         await recalculateUserGuildsXPAndLevel(session.user.id);
@@ -119,7 +144,7 @@ export async function completeQuest(gameId: string): Promise<{ success: boolean;
         return result;
     } catch (e: unknown) {
         console.error("Error completing quest:", e);
-        return { success: false, error: e instanceof Error ? e.message : String(e) };
+        return { success: false, error: "Erro ao concluir a quest." };
     }
 }
 
@@ -128,6 +153,15 @@ import { isGuildMaster } from "@/lib/permissions";
 export async function dropQuest(gameId: string): Promise<{ success: boolean; error?: string }> {
     const session = await auth();
     if (!session?.user?.id) return { success: false, error: "Unauthorized" };
+
+    const gameIdValidation = questGameIdSchema.safeParse(gameId);
+    if (!gameIdValidation.success) {
+        return {
+            success: false,
+            error: gameIdValidation.error.issues[0]?.message || "ID do jogo inválido.",
+        };
+    }
+    const validGameId = gameIdValidation.data;
 
     try {
         const result = await prisma.$transaction(async (tx) => {
@@ -139,35 +173,38 @@ export async function dropQuest(gameId: string): Promise<{ success: boolean; err
                 where: {
                     user_id_game_id: {
                         user_id: session.user.id,
-                        game_id: gameId,
+                        game_id: validGameId,
                     },
                 },
             });
 
-            const progressPct = existing ? existing.progress_percentage : 0;
-
-            if (existing) {
-                if (existing.status === "DROPPED") {
-                    return { success: true };
-                }
-                await tx.gameProgress.update({
-                    where: { id: existing.id },
-                    data: {
-                        status: "DROPPED",
-                        end_date: new Date(),
-                    },
-                });
-            } else {
-                await tx.gameProgress.create({
-                    data: {
-                        user_id: session.user.id,
-                        game_id: gameId,
-                        status: "DROPPED",
-                        start_date: new Date(),
-                        end_date: new Date(),
-                    },
-                });
+            if (!existing) {
+                return {
+                    success: false,
+                    error: "Registro de progresso não encontrado para esta quest.",
+                };
             }
+
+            if (existing.status === "COMPLETED") {
+                return {
+                    success: false,
+                    error: "Não é possível abandonar uma quest já concluída.",
+                };
+            }
+
+            if (existing.status === "DROPPED") {
+                return { success: true };
+            }
+
+            const progressPct = existing.progress_percentage;
+
+            await tx.gameProgress.update({
+                where: { id: existing.id },
+                data: {
+                    status: "DROPPED",
+                    end_date: new Date(),
+                },
+            });
 
             // Se for MEMBER e abandonar com progresso menor que 20%, aplicar penalidade de 7 dias de cooldown para IA
             if (user && !isGuildMaster(user) && progressPct < 20) {
@@ -183,6 +220,10 @@ export async function dropQuest(gameId: string): Promise<{ success: boolean; err
             return { success: true };
         });
 
+        if (!result.success) {
+            return result;
+        }
+
         await recalculateUserXPAndLevel(session.user.id);
         await recalculateUserGuildsXPAndLevel(session.user.id);
 
@@ -195,7 +236,7 @@ export async function dropQuest(gameId: string): Promise<{ success: boolean; err
         return result;
     } catch (e: unknown) {
         console.error("Error dropping quest:", e);
-        return { success: false, error: e instanceof Error ? e.message : String(e) };
+        return { success: false, error: "Erro ao abandonar a quest." };
     }
 }
 
@@ -234,66 +275,7 @@ export async function getRandomizerStatus(
             return { locked: true, message: "Acesso negado à guilda solicitada." };
         }
 
-        const guildObj = await prisma.guild.findUnique({
-            where: { id: guildId },
-            select: { slug: true },
-        });
-        const isFounderGuild = Boolean(
-            guildObj?.slug && ["fundadores", "aposentados"].includes(guildObj.slug),
-        );
-
-        // Acha qual é o jogo atual da quest type selecionada na guilda (pegamos da pool com vencedor mais recente)
-        const lastPool = await prisma.pool.findFirst({
-            where: {
-                ...(isFounderGuild
-                    ? { OR: [{ guild_id: guildId }, { guild_id: null }] }
-                    : { guild_id: guildId }),
-                type: questType,
-                winner_game_id: { not: null },
-            },
-            orderBy: { created_at: "desc" },
-        });
-
-        if (!lastPool || !lastPool.winner_game_id) {
-            return { locked: false };
-        }
-
-        const activeGameId = lastPool.winner_game_id;
-
-        // Obter membros ativos da guilda
-        const activeMembers = await prisma.guildMember.findMany({
-            where: { guild_id: guildId, is_active: true },
-            select: { user_id: true },
-        });
-        const activeUserIds = activeMembers.map((m) => m.user_id);
-
-        // Se a guilda não possui membros ativos, o sorteador não é travado
-        if (activeUserIds.length === 0) {
-            return { locked: false };
-        }
-
-        // Verifica se algum membro ativo ainda está com esse jogo ACTIVE
-        const activeProgresses = await prisma.gameProgress.findMany({
-            where: {
-                game_id: activeGameId,
-                status: "ACTIVE",
-                user_id: { in: activeUserIds },
-            },
-            include: { user: true },
-        });
-
-        if (activeProgresses.length > 0) {
-            const usersPending = activeProgresses
-                .map((p) => p.user.name || p.user.username || "Alguém")
-                .join(" e ");
-
-            return {
-                locked: true,
-                message: `O jogo atual da quest ainda está aberto para: ${usersPending}. Eles precisam Drop ou Completar antes de um novo sorteio.`,
-            };
-        }
-
-        return { locked: false };
+        return await getRandomizerStatusCore(questType, guildId);
     } catch (e) {
         console.error("Erro ao validar status do Randomizer:", e);
         return { locked: true, message: "Erro de validação do banco." };
@@ -304,13 +286,41 @@ export async function joinQuest(gameId: string): Promise<{ success: boolean; err
     const session = await auth();
     if (!session?.user?.id) return { success: false, error: "Unauthorized" };
 
+    const gameIdValidation = questGameIdSchema.safeParse(gameId);
+    if (!gameIdValidation.success) {
+        return {
+            success: false,
+            error: gameIdValidation.error.issues[0]?.message || "ID do jogo inválido.",
+        };
+    }
+    const validGameId = gameIdValidation.data;
+
+    let activeGuildId: string | undefined;
+    try {
+        const { getActiveGuild } = await import("@/app/lib/guild-actions");
+        const activeGuild = await getActiveGuild();
+        activeGuildId = activeGuild?.id;
+    } catch {
+        // Fallback se executado fora do ciclo de requisição
+    }
+
     try {
         const result = await prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT id FROM users WHERE id = ${session.user.id} FOR UPDATE`;
+
+            const game = await tx.game.findUnique({
+                where: { id: validGameId },
+                select: { id: true, quest_type: true, nominated_by_id: true },
+            });
+            if (!game) {
+                return { success: false, error: "Jogo não encontrado." };
+            }
+
             const existing = await tx.gameProgress.findUnique({
                 where: {
                     user_id_game_id: {
                         user_id: session.user.id,
-                        game_id: gameId,
+                        game_id: validGameId,
                     },
                 },
             });
@@ -325,7 +335,33 @@ export async function joinQuest(gameId: string): Promise<{ success: boolean; err
                 if (existing.status === "COMPLETED") {
                     return { success: false, error: "Este jogo já foi concluído e não pode ser jogado novamente." };
                 }
+            }
 
+            const effectiveQuestType = resolveProgressQuestType({
+                quest_type: existing?.quest_type,
+                game,
+            });
+
+            const activeInCategory = await tx.gameProgress.findFirst({
+                where: {
+                    user_id: session.user.id,
+                    status: "ACTIVE",
+                    ...buildProgressQuestTypeWhere(effectiveQuestType),
+                },
+                select: {
+                    game: { select: { title: true } },
+                },
+            });
+
+            if (activeInCategory) {
+                const categoryLabel = effectiveQuestType === "MAIN_QUEST" ? "Main Quest" : "Side Quest";
+                return {
+                    success: false,
+                    error: `Você já possui a ${categoryLabel} "${activeInCategory.game.title}" ativa. Conclua ou abandone antes de iniciar outra.`,
+                };
+            }
+
+            if (existing) {
                 // Se o jogo está no status inicial de sugestão/sorteio (SUGGESTED), permite iniciar diretamente!
                 if (existing.status === "SUGGESTED") {
                     await tx.gameProgress.update({
@@ -342,18 +378,12 @@ export async function joinQuest(gameId: string): Promise<{ success: boolean; err
 
                 // Regra 2.1: "se ele for dropped por todos os membros ativos da guilda, pode participar novamente"
                 let targetUserIds: string[] = [];
-                try {
-                    const { getActiveGuild } = await import("@/app/lib/guild-actions");
-                    const activeGuild = await getActiveGuild();
-                    if (activeGuild?.id) {
-                        const activeMembers = await tx.guildMember.findMany({
-                            where: { guild_id: activeGuild.id, is_active: true },
-                            select: { user_id: true },
-                        });
-                        targetUserIds = activeMembers.map((m) => m.user_id);
-                    }
-                } catch {
-                    // Fallback
+                if (activeGuildId) {
+                    const activeMembers = await tx.guildMember.findMany({
+                        where: { guild_id: activeGuildId, is_active: true },
+                        select: { user_id: true },
+                    });
+                    targetUserIds = activeMembers.map((m) => m.user_id);
                 }
 
                 if (targetUserIds.length === 0) {
@@ -362,7 +392,7 @@ export async function joinQuest(gameId: string): Promise<{ success: boolean; err
 
                 const allProgresses = await tx.gameProgress.findMany({
                     where: {
-                        game_id: gameId,
+                        game_id: validGameId,
                         user_id: { in: targetUserIds },
                     },
                 });
@@ -387,11 +417,35 @@ export async function joinQuest(gameId: string): Promise<{ success: boolean; err
                 }
             }
 
+            // Sem progresso prévio: exige vínculo legítimo com uma pool da guilda ativa do usuário ou indicação própria
+            let hasValidGuildLink = game.nominated_by_id === session.user.id;
+            if (!hasValidGuildLink && activeGuildId) {
+                const poolLink = await tx.pool.findFirst({
+                    where: {
+                        guild_id: activeGuildId,
+                        OR: [
+                            { winner_game_id: validGameId },
+                            { entries: { some: { game_id: validGameId } } },
+                        ],
+                    },
+                    select: { id: true },
+                });
+                hasValidGuildLink = Boolean(poolLink);
+            }
+
+            if (!hasValidGuildLink) {
+                return {
+                    success: false,
+                    error: "Este jogo não pertence a nenhuma quest ou sorteio da sua guilda.",
+                };
+            }
+
             await tx.gameProgress.create({
                 data: {
                     user_id: session.user.id,
-                    game_id: gameId,
+                    game_id: validGameId,
                     status: "ACTIVE",
+                    quest_type: game.quest_type,
                     progress_percentage: 0,
                     start_date: new Date(),
                 },
@@ -399,11 +453,13 @@ export async function joinQuest(gameId: string): Promise<{ success: boolean; err
             return { success: true };
         });
 
-        revalidatePath("/");
+        if (result.success) {
+            revalidatePath("/");
+        }
         return result;
     } catch (e: unknown) {
         console.error("Error joining quest:", e);
-        return { success: false, error: e instanceof Error ? e.message : String(e) };
+        return { success: false, error: "Erro ao iniciar a quest." };
     }
 }
 
@@ -411,10 +467,21 @@ export async function resumeDroppedQuest(gameId: string): Promise<{ success: boo
     const session = await auth();
     if (!session?.user?.id) return { success: false, error: "Unauthorized" };
 
+    const gameIdValidation = questGameIdSchema.safeParse(gameId);
+    if (!gameIdValidation.success) {
+        return {
+            success: false,
+            error: gameIdValidation.error.issues[0]?.message || "ID do jogo inválido.",
+        };
+    }
+    const validGameId = gameIdValidation.data;
+
     try {
         const result = await prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT id FROM users WHERE id = ${session.user.id} FOR UPDATE`;
+
             const game = await tx.game.findUnique({
-                where: { id: gameId },
+                where: { id: validGameId },
             });
             if (!game) {
                 return { success: false, error: "Jogo não encontrado." };
@@ -424,7 +491,7 @@ export async function resumeDroppedQuest(gameId: string): Promise<{ success: boo
                 where: {
                     user_id_game_id: {
                         user_id: session.user.id,
-                        game_id: gameId,
+                        game_id: validGameId,
                     },
                 },
             });
@@ -457,7 +524,9 @@ export async function resumeDroppedQuest(gameId: string): Promise<{ success: boo
                     status: "ACTIVE",
                     ...buildProgressQuestTypeWhere(effectiveQuestType),
                 },
-                include: { game: true },
+                select: {
+                    game: { select: { title: true } },
+                },
             });
 
             if (activeQuestsInCategory.length > 0) {
@@ -483,7 +552,7 @@ export async function resumeDroppedQuest(gameId: string): Promise<{ success: boo
         });
 
         if (result.success) {
-            await ensureUserContractProgress(session.user.id, gameId);
+            await ensureUserContractProgress(session.user.id, validGameId);
             revalidatePath("/");
             revalidatePath("/quests");
             revalidatePath("/board");
@@ -493,7 +562,7 @@ export async function resumeDroppedQuest(gameId: string): Promise<{ success: boo
         return result;
     } catch (e: unknown) {
         console.error("Error resuming quest:", e);
-        return { success: false, error: e instanceof Error ? e.message : String(e) };
+        return { success: false, error: "Erro ao retomar a quest." };
     }
 }
 

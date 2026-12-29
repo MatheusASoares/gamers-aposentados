@@ -2,6 +2,13 @@ import { test, expect } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { prisma } from "../src/lib/prisma";
+import {
+    calculateSpecialProposalThresholds,
+    gameSelectionSchema,
+    personalGameInputSchema,
+    rollPersonalQuestSchema,
+    specialGameInputSchema,
+} from "../src/lib/quest-validation";
 
 test.describe("Item 1.3 — Race Conditions (Verificação Estrutural Unitária)", () => {
     const readSrc = (rel: string) =>
@@ -168,5 +175,150 @@ test.describe("Item 1.3 — Concorrência Real em PostgreSQL (Integração DB)",
 
         const results = await Promise.all([tryAccept(), tryAccept()]);
         expect(results.filter(Boolean).length).toBe(1);
+    });
+
+    test("2 ativações concorrentes na mesma categoria com FOR UPDATE no usuário resultam em apenas 1 ACTIVE", async () => {
+        const suffix = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+        const gameA = await prisma.game.create({
+            data: { title: `Race Game A ${suffix}`, quest_type: "MAIN_QUEST" },
+        });
+        const gameB = await prisma.game.create({
+            data: { title: `Race Game B ${suffix}`, quest_type: "MAIN_QUEST" },
+        });
+
+        try {
+            const tryActivate = (gameId: string) =>
+                prisma.$transaction(async (tx) => {
+                    await tx.$executeRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+                    const active = await tx.gameProgress.findFirst({
+                        where: {
+                            user_id: userId,
+                            status: "ACTIVE",
+                            quest_type: "MAIN_QUEST",
+                        },
+                        select: { id: true },
+                    });
+                    if (active) return false;
+                    await tx.gameProgress.create({
+                        data: {
+                            user_id: userId,
+                            game_id: gameId,
+                            status: "ACTIVE",
+                            quest_type: "MAIN_QUEST",
+                            progress_percentage: 0,
+                        },
+                    });
+                    return true;
+                });
+
+            const results = await Promise.all([tryActivate(gameA.id), tryActivate(gameB.id)]);
+            expect(results.filter(Boolean).length).toBe(1);
+
+            const activeCount = await prisma.gameProgress.count({
+                where: { user_id: userId, status: "ACTIVE", quest_type: "MAIN_QUEST" },
+            });
+            expect(activeCount).toBe(1);
+        } finally {
+            await prisma.gameProgress.deleteMany({
+                where: { game_id: { in: [gameA.id, gameB.id] } },
+            });
+            await prisma.game.deleteMany({
+                where: { id: { in: [gameA.id, gameB.id] } },
+            });
+        }
+    });
+});
+
+test.describe("M3 Fase 02 — A1, A2, M1 (Regressão Estrutural & Zod)", () => {
+    const readSrc = (rel: string) =>
+        fs.readFileSync(path.join(process.cwd(), rel), "utf-8");
+
+    test("locks FOR UPDATE em quests pessoais, join/resume, votação e cancelamento", () => {
+        const personalSrc = readSrc("src/app/lib/personal-quest-actions.ts");
+        const userLockPersonal = personalSrc.match(
+            /SELECT id FROM users WHERE id = \$\{session\.user\.id\} FOR UPDATE/g,
+        );
+        expect(userLockPersonal?.length).toBe(2);
+
+        const questSrc = readSrc("src/app/lib/quest-actions.ts");
+        const userLockQuest = questSrc.match(
+            /SELECT id FROM users WHERE id = \$\{session\.user\.id\} FOR UPDATE/g,
+        );
+        expect(userLockQuest?.length).toBe(2);
+
+        const specialSrc = readSrc("src/app/lib/special-game-actions.ts");
+        expect(specialSrc).toContain(
+            "SELECT id FROM special_game_proposals WHERE id = ${proposalId} FOR UPDATE",
+        );
+        const guildLockSpecial = specialSrc.match(
+            /SELECT id FROM guilds WHERE id = \$\{proposal\.guild_id\} FOR UPDATE/g,
+        );
+        expect(guildLockSpecial?.length).toBe(2);
+    });
+
+    test("CSPRNG, ausência de email em proposeSpecialGame e sem upsert N+1 em loops", () => {
+        const poolSrc = readSrc("src/app/lib/pool-actions.ts");
+        const personalSrc = readSrc("src/app/lib/personal-quest-actions.ts");
+        const specialSrc = readSrc("src/app/lib/special-game-actions.ts");
+
+        expect(poolSrc).not.toContain("Math.random()");
+        expect(personalSrc).not.toContain("Math.random()");
+        expect(poolSrc).toContain("randomInt(");
+        expect(personalSrc).toContain("randomInt(");
+
+        expect(specialSrc).not.toContain("email: true");
+        expect(specialSrc).not.toContain("tx.gameProgress.upsert");
+        expect(poolSrc).not.toContain("tx.gameProgress.upsert");
+    });
+
+    test("calculateSpecialProposalThresholds aplica maioria simples (A2-1)", () => {
+        expect(calculateSpecialProposalThresholds(1)).toEqual({ approvalQuorum: 1, rejectThreshold: 1 });
+        expect(calculateSpecialProposalThresholds(2)).toEqual({ approvalQuorum: 2, rejectThreshold: 1 });
+        expect(calculateSpecialProposalThresholds(3)).toEqual({ approvalQuorum: 2, rejectThreshold: 2 });
+        expect(calculateSpecialProposalThresholds(4)).toEqual({ approvalQuorum: 3, rejectThreshold: 2 });
+        expect(calculateSpecialProposalThresholds(5)).toEqual({ approvalQuorum: 3, rejectThreshold: 3 });
+    });
+
+    test("schemas Zod rejeitam URLs inválidas/SSRF e candidatos duplicados", () => {
+        expect(
+            personalGameInputSchema.safeParse({
+                title: "Hollow Knight",
+                quest_type: "MAIN_QUEST",
+                cover_url: "https://images.igdb.com/igdb/image/upload/t_cover_big/co1rgi.jpg",
+            }).success,
+        ).toBe(true);
+
+        expect(
+            personalGameInputSchema.safeParse({
+                title: "Bad URL Game",
+                quest_type: "MAIN_QUEST",
+                cover_url: "http://169.254.169.254/latest/meta-data/",
+            }).success,
+        ).toBe(false);
+
+        expect(
+            rollPersonalQuestSchema.safeParse({
+                questType: "SIDE_QUEST",
+                candidates: [
+                    { title: "Hades", igdb_id: "1", quest_type: "SIDE_QUEST" },
+                    { title: "hades", igdb_id: "2", quest_type: "SIDE_QUEST" },
+                ],
+            }).success,
+        ).toBe(false);
+
+        expect(
+            gameSelectionSchema.safeParse({
+                igdbId: "123",
+                nome: "Celeste",
+                imageUrl: "javascript:alert(1)",
+            }).success,
+        ).toBe(false);
+
+        expect(
+            specialGameInputSchema.safeParse({
+                nome: "Clair Obscur",
+                imageUrl: "https://evil.example.com/pixel.png",
+            }).success,
+        ).toBe(false);
     });
 });

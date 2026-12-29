@@ -1,7 +1,12 @@
 /**
  * Randomizer Players & Guild Configuration
  *
- * Configurable via environment variables with backward-compatible defaults.
+ * `getFounderGuildSlugs()` permanece ativo para compatibilidade com guildas legadas sem `guild_id`.
+ * Os demais helpers de allowlist por e-mail estão marcados como `@deprecated` e mantidos apenas
+ * para compatibilidade com módulos ainda não auditados:
+ * - board/page.tsx, gamification-actions.ts, guild-actions.ts, notice-board-actions.ts,
+ *   pools-api.ts, special-game-actions.ts, special-game-permissions.ts e specs legadas.
+ * Novos fluxos devem validar associação e permissões exclusivamente via `GuildMember` (DB-first).
  */
 
 const DEFAULT_RANDOMIZER_PLAYER_EMAILS = [
@@ -17,19 +22,6 @@ const DEFAULT_PLAYER_DISPLAY_NAMES: Record<string, string> = {
 const DEFAULT_FOUNDER_GUILD_SLUGS = ["fundadores", "aposentados"];
 
 /**
- * Retorna a lista de e-mails dos jogadores autorizados a adicionar jogos no sorteador.
- * Configurável via variável de ambiente RANDOMIZER_PLAYER_EMAILS (separada por vírgula).
- */
-export function getRandomizerPlayerEmails(): string[] {
-    if (process.env.RANDOMIZER_PLAYER_EMAILS) {
-        return process.env.RANDOMIZER_PLAYER_EMAILS.split(",")
-            .map((e) => e.trim().toLowerCase())
-            .filter(Boolean);
-    }
-    return DEFAULT_RANDOMIZER_PLAYER_EMAILS;
-}
-
-/**
  * Retorna a lista de slugs de guildas fundadoras/padrão da plataforma.
  * Configurável via variável de ambiente FOUNDER_GUILD_SLUGS (separada por vírgula).
  */
@@ -43,7 +35,20 @@ export function getFounderGuildSlugs(): string[] {
 }
 
 /**
- * Retorna o mapa de apelidos/nomes de exibição dos jogadores.
+ * @deprecated Prefira autorização DB-first via `GuildMember`.
+ * Configurável via variável de ambiente RANDOMIZER_PLAYER_EMAILS (separada por vírgula).
+ */
+export function getRandomizerPlayerEmails(): string[] {
+    if (process.env.RANDOMIZER_PLAYER_EMAILS) {
+        return process.env.RANDOMIZER_PLAYER_EMAILS.split(",")
+            .map((e) => e.trim().toLowerCase())
+            .filter(Boolean);
+    }
+    return DEFAULT_RANDOMIZER_PLAYER_EMAILS;
+}
+
+/**
+ * @deprecated Prefira `user.name` / `user.username` vindos do banco de dados.
  * Configurável opcionalmente via PLAYER_DISPLAY_NAMES_JSON (JSON string).
  */
 export function getPlayerDisplayNames(): Record<string, string> {
@@ -57,24 +62,23 @@ export function getPlayerDisplayNames(): Record<string, string> {
     return DEFAULT_PLAYER_DISPLAY_NAMES;
 }
 
-// Constantes exportadas para compatibilidade retroativa
+/** @deprecated Constante legada para compatibilidade retroativa. */
 export const RANDOMIZER_PLAYER_EMAILS = DEFAULT_RANDOMIZER_PLAYER_EMAILS;
+/** @deprecated Constante legada para compatibilidade retroativa. */
 export const PLAYER_DISPLAY_NAMES = DEFAULT_PLAYER_DISPLAY_NAMES;
 
+/** @deprecated Prefira validar participação ativa via `GuildMember`. */
 export function isRandomizerPlayer(email: string | null | undefined): boolean {
     if (!email) return false;
     const lower = email.toLowerCase();
     const allowed = getRandomizerPlayerEmails();
     if (allowed.includes(lower)) return true;
 
-    // Em ambiente de teste e desenvolvimento, permite contas @test.com para testes automatizados
     const isTestEnv = process.env.NODE_ENV !== "production";
-    if (isTestEnv && lower.endsWith("@test.com")) {
-        return true;
-    }
-    return false;
+    return isTestEnv && lower.endsWith("@test.com");
 }
 
+/** @deprecated Prefira exibir o nome real dos membros ativos da guilda via `GuildMember`. */
 export function getOtherPlayerName(myEmail: string | null | undefined): string {
     if (!myEmail) return "Outro Jogador";
     const allowed = getRandomizerPlayerEmails();

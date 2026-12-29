@@ -241,6 +241,51 @@ test.describe("Security & Multi-Tenancy: Pools API (Audit Items 2.2 & 2.3)", () 
             expect(res.status).toBe(200);
             expect((res.body as { month: number | null }).month).toBe(12);
         });
+
+        test("createUserPool rejeita entries[].userId de outra guilda (403) e gameId inexistente (400)", async () => {
+            const game = await prisma.game.create({
+                data: {
+                    title: `Pool Security Entry Game ${timestamp}`,
+                    quest_type: "SIDE_QUEST",
+                },
+            });
+
+            try {
+                // userAId não é membro da guilda B
+                const crossGuildRes = await createUserPool(userBId, {
+                    type: "SIDE_QUEST",
+                    entries: [{ gameId: game.id, userId: userAId }],
+                });
+                expect(crossGuildRes.status).toBe(403);
+
+                // gameId inexistente
+                const missingGameRes = await createUserPool(userBId, {
+                    type: "SIDE_QUEST",
+                    entries: [{ gameId: "non-existent-game-id", userId: userBId }],
+                });
+                expect(missingGameRes.status).toBe(400);
+
+                // gameId duplicado no payload
+                const duplicateGameRes = await createUserPool(userBId, {
+                    type: "SIDE_QUEST",
+                    entries: [
+                        { gameId: game.id, userId: userBId },
+                        { gameId: game.id, userId: userCMemberId },
+                    ],
+                });
+                expect(duplicateGameRes.status).toBe(400);
+
+                // Caso válido: membro ativo da guilda B + jogo existente
+                const validRes = await createUserPool(userBId, {
+                    type: "SIDE_QUEST",
+                    entries: [{ gameId: game.id, userId: userCMemberId }],
+                });
+                expect(validRes.status).toBe(201);
+            } finally {
+                await prisma.poolEntry.deleteMany({ where: { game_id: game.id } });
+                await prisma.game.delete({ where: { id: game.id } });
+            }
+        });
     });
 });
 

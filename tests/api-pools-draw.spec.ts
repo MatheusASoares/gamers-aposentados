@@ -1,231 +1,259 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page, type BrowserContext } from "@playwright/test";
+import bcrypt from "bcryptjs";
 import { prisma } from "../src/lib/prisma";
 
+async function loginAs(page: Page, email: string, password: string) {
+    await page.goto("/login", { waitUntil: "load" });
+    await page.getByLabel("E-mail").fill(email);
+    await page.getByLabel("Senha").fill(password);
+    await page.getByRole("button", { name: "Entrar" }).click();
+    await expect(page.locator("body")).toContainText("Quest", { timeout: 15000 });
+}
+
 test.describe("API Pools Draw Action Integration Tests", () => {
-    let testUserId1: string;
-    let testUserId2: string;
+    const suffix = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    const password = "testPassword123";
+    let user1Id = "";
+    let user2Id = "";
+    let user1Email = "";
+    let guildId = "";
+    let storageState: Awaited<ReturnType<BrowserContext["storageState"]>> | undefined;
+    const createdPoolIds: string[] = [];
+    const createdGameIds: string[] = [];
 
-    test.beforeEach(async () => {
-        // 1. Limpar pools, entradas, jogos e progressos de teste
-        await prisma.gameProgress.deleteMany({
-            where: { game: { title: { startsWith: "ApiTestGame" } } },
-        });
-        await prisma.poolEntry.deleteMany({
-            where: { game: { title: { startsWith: "ApiTestGame" } } },
-        });
-        await prisma.pool.deleteMany({
-            where: { entries: { some: { game: { title: { startsWith: "ApiTestGame" } } } } },
-        });
-        await prisma.game.deleteMany({
-            where: { title: { startsWith: "ApiTestGame" } },
-        });
+    test.beforeAll(async ({ browser }) => {
+        const hashedPassword = await bcrypt.hash(password, 10);
+        user1Email = `draw_u1_${suffix}@e2e.local`;
 
-        // 2. Garantir a existência dos usuários oficiais para o sorteio
-        const user1 = await prisma.user.upsert({
-            where: { email: "matheus31also@gmail.com" },
-            update: {},
-            create: {
-                username: "matheus_api_test",
-                email: "matheus31also@gmail.com",
-            },
-        });
-        testUserId1 = user1.id;
-
-        const user2 = await prisma.user.upsert({
-            where: { email: "lucasedu17gomes@gmail.com" },
-            update: {},
-            create: {
-                username: "lucas_api_test",
-                email: "lucasedu17gomes@gmail.com",
-            },
-        });
-        testUserId2 = user2.id;
-    });
-
-    test("PUT /api/pools (action === 'draw') encerra o pote, define vencedor e atualiza GameProgress", async ({ page }) => {
-        // Criar 4 jogos de teste para compor um pote MAIN_QUEST completo (2 por pessoa)
-        const game1 = await prisma.game.create({
-            data: { title: "ApiTestGame 1", quest_type: "MAIN_QUEST" },
-        });
-        const game2 = await prisma.game.create({
-            data: { title: "ApiTestGame 2", quest_type: "MAIN_QUEST" },
-        });
-        const game3 = await prisma.game.create({
-            data: { title: "ApiTestGame 3", quest_type: "MAIN_QUEST" },
-        });
-        const game4 = await prisma.game.create({
-            data: { title: "ApiTestGame 4", quest_type: "MAIN_QUEST" },
-        });
-
-        // Criar pote aberto
-        const pool = await prisma.pool.create({
+        const user1 = await prisma.user.create({
             data: {
-                type: "MAIN_QUEST",
-                status: "OPEN",
-                entries: {
+                username: `draw_u1_${suffix}`,
+                name: "Draw Leader",
+                email: user1Email,
+                password: hashedPassword,
+            },
+        });
+        user1Id = user1.id;
+
+        const user2 = await prisma.user.create({
+            data: {
+                username: `draw_u2_${suffix}`,
+                name: "Draw Member",
+                email: `draw_u2_${suffix}@e2e.local`,
+            },
+        });
+        user2Id = user2.id;
+
+        const guild = await prisma.guild.create({
+            data: {
+                name: `Guilda Draw ${suffix}`,
+                slug: `guilda-draw-${suffix}`,
+                invite_code: `DR${suffix.replace(/\D/g, "").slice(-8)}`,
+                owner_id: user1Id,
+                main_quest_nominations: 2,
+                side_quest_nominations: 3,
+                members: {
                     create: [
-                        { game_id: game1.id, user_id: testUserId1 },
-                        { game_id: game2.id, user_id: testUserId1 },
-                        { game_id: game3.id, user_id: testUserId2 },
-                        { game_id: game4.id, user_id: testUserId2 },
+                        { user_id: user1Id, role: "LEADER", is_active: true },
+                        { user_id: user2Id, role: "MEMBER", is_active: true },
                     ],
                 },
             },
         });
+        guildId = guild.id;
 
-        // Registrar e autenticar sessão para a rota da API
-        const timestamp = Date.now();
-        const testEmail = `draw_tester${timestamp}@test.com`;
-        await page.goto("/register", { waitUntil: "load" });
-        await page.getByLabel("Username").fill(`tester${timestamp}`);
-        await page.getByLabel("Email").fill(testEmail);
-        await page.getByLabel("Password").fill("testpass123");
-        await page.getByRole("button", { name: "Register" }).click();
+        // Autenticar uma única vez para reutilizar a sessão nos 4 testes (evita atingir LOGIN_IP_LIMIT)
+        const context = await browser.newContext({ baseURL: "http://localhost:3000" });
+        const page = await context.newPage();
+        await loginAs(page, user1Email, password);
+        storageState = await context.storageState();
+        await context.close();
+    });
 
-        await page.waitForURL(/.*\/login/);
-        await page.getByLabel("Email").fill(testEmail);
-        await page.getByLabel("Password").fill("testpass123");
-        await page.getByRole("button", { name: "Log in" }).click();
-        await expect(page.locator("body")).toContainText("Quest", { timeout: 15000 });
+    test.afterEach(async () => {
+        if (createdPoolIds.length > 0) {
+            await prisma.poolEntry.deleteMany({
+                where: { pool_id: { in: createdPoolIds } },
+            });
+            await prisma.pool.deleteMany({
+                where: { id: { in: createdPoolIds } },
+            });
+            createdPoolIds.length = 0;
+        }
+        if (createdGameIds.length > 0) {
+            await prisma.gameProgress.deleteMany({
+                where: { game_id: { in: createdGameIds } },
+            });
+            await prisma.game.deleteMany({
+                where: { id: { in: createdGameIds } },
+            });
+            createdGameIds.length = 0;
+        }
+    });
 
-        // Executar a requisição API PUT /api/pools com action === "draw" através do contexto de página autenticada
-        const response = await page.request.put("/api/pools", {
+    test.afterAll(async () => {
+        if (guildId) {
+            await prisma.poolEntry.deleteMany({ where: { pool: { guild_id: guildId } } });
+            await prisma.pool.deleteMany({ where: { guild_id: guildId } });
+            await prisma.guildMember.deleteMany({ where: { guild_id: guildId } });
+            await prisma.guild.deleteMany({ where: { id: guildId } });
+        }
+        const userIds = [user1Id, user2Id].filter(Boolean);
+        if (userIds.length > 0) {
+            await prisma.gameProgress.deleteMany({ where: { user_id: { in: userIds } } });
+            await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+        }
+    });
+
+    test("PUT /api/pools (action === 'draw') encerra o pote, define vencedor e atualiza GameProgress", async ({
+        browser,
+    }) => {
+        const games = await Promise.all(
+            [1, 2, 3, 4].map((n) =>
+                prisma.game.create({
+                    data: { title: `ApiTestGame_${suffix}_${n}`, quest_type: "MAIN_QUEST" },
+                }),
+            ),
+        );
+        createdGameIds.push(...games.map((g) => g.id));
+
+        const pool = await prisma.pool.create({
             data: {
-                id: pool.id,
-                action: "draw",
+                guild_id: guildId,
+                type: "MAIN_QUEST",
+                status: "OPEN",
+                entries: {
+                    create: [
+                        { game_id: games[0].id, user_id: user1Id },
+                        { game_id: games[1].id, user_id: user1Id },
+                        { game_id: games[2].id, user_id: user2Id },
+                        { game_id: games[3].id, user_id: user2Id },
+                    ],
+                },
             },
         });
+        createdPoolIds.push(pool.id);
 
-        expect(response.status()).toBe(200);
-        const body = await response.json();
+        const context = await browser.newContext({ baseURL: "http://localhost:3000", storageState });
+        let body: { success?: boolean; winnerId?: string; error?: string };
+        try {
+            const response = await context.request.put("/api/pools", {
+                data: { id: pool.id, action: "draw" },
+            });
+            expect(response.status()).toBe(200);
+            body = await response.json();
+        } finally {
+            await context.close();
+        }
         expect(body.success).toBe(true);
         expect(body.winnerId).toBeDefined();
 
-        // Validar no banco de dados
-        const updatedPool = await prisma.pool.findUnique({
-            where: { id: pool.id },
-        });
+        const updatedPool = await prisma.pool.findUnique({ where: { id: pool.id } });
         expect(updatedPool?.status).toBe("CLOSED");
         expect(updatedPool?.winner_game_id).toBe(body.winnerId);
         expect(updatedPool?.month).toBe(new Date().getMonth() + 1);
         expect(updatedPool?.year).toBe(new Date().getFullYear());
 
-        // Verificar que GameProgress foi ativado para o vencedor em status ACTIVE
         const winnerProgress = await prisma.gameProgress.findMany({
             where: { game_id: body.winnerId },
         });
-        expect(winnerProgress.length).toBeGreaterThan(0);
-        expect(winnerProgress.some((p) => p.status === "ACTIVE")).toBe(true);
+        expect(winnerProgress.length).toBe(2);
+        expect(winnerProgress.every((p) => p.status === "ACTIVE")).toBe(true);
     });
 
-    test("PUT /api/pools (action === 'draw') em pote já CLOSED retorna erro 400", async ({ page }) => {
+    test("PUT /api/pools (action === 'draw') em pote já CLOSED retorna erro 400", async ({
+        browser,
+    }) => {
         const game1 = await prisma.game.create({
-            data: { title: "ApiTestGame Closed 1", quest_type: "MAIN_QUEST" },
+            data: { title: `ApiTestGameClosed_${suffix}`, quest_type: "MAIN_QUEST" },
         });
+        createdGameIds.push(game1.id);
 
         const pool = await prisma.pool.create({
             data: {
+                guild_id: guildId,
                 type: "MAIN_QUEST",
                 status: "CLOSED",
                 winner_game_id: game1.id,
             },
         });
+        createdPoolIds.push(pool.id);
 
-        const timestamp = Date.now();
-        const testEmail = `draw_tester${timestamp}@test.com`;
-        await page.goto("/register", { waitUntil: "load" });
-        await page.getByLabel("Username").fill(`tester${timestamp}`);
-        await page.getByLabel("Email").fill(testEmail);
-        await page.getByLabel("Password").fill("testpass123");
-        await page.getByRole("button", { name: "Register" }).click();
-
-        await page.waitForURL(/.*\/login/);
-        await page.getByLabel("Email").fill(testEmail);
-        await page.getByLabel("Password").fill("testpass123");
-        await page.getByRole("button", { name: "Log in" }).click();
-        await expect(page.locator("body")).toContainText("Quest", { timeout: 15000 });
-
-        const response = await page.request.put("/api/pools", {
-            data: {
-                id: pool.id,
-                action: "draw",
-            },
-        });
-
-        expect(response.status()).toBe(400);
-        const body = await response.json();
+        const context = await browser.newContext({ baseURL: "http://localhost:3000", storageState });
+        let body: { error?: string };
+        try {
+            const response = await context.request.put("/api/pools", {
+                data: { id: pool.id, action: "draw" },
+            });
+            expect(response.status()).toBe(400);
+            body = await response.json();
+        } finally {
+            await context.close();
+        }
         expect(body.error).toContain("Pool já foi sorteada ou fechada");
     });
 
-    test("PUT /api/pools (action === 'draw') em pote incompleto retorna erro 400", async ({ page }) => {
+    test("PUT /api/pools (action === 'draw') em pote incompleto retorna erro 400", async ({
+        browser,
+    }) => {
         const game1 = await prisma.game.create({
-            data: { title: "ApiTestGame Incomplete 1", quest_type: "MAIN_QUEST" },
+            data: { title: `ApiTestGameIncomplete_${suffix}`, quest_type: "MAIN_QUEST" },
         });
+        createdGameIds.push(game1.id);
 
         const pool = await prisma.pool.create({
             data: {
+                guild_id: guildId,
                 type: "MAIN_QUEST",
                 status: "OPEN",
                 entries: {
-                    create: [{ game_id: game1.id, user_id: testUserId1 }],
+                    create: [{ game_id: game1.id, user_id: user1Id }],
                 },
             },
         });
+        createdPoolIds.push(pool.id);
 
-        const timestamp = Date.now();
-        const testEmail = `draw_tester${timestamp}@test.com`;
-        await page.goto("/register", { waitUntil: "load" });
-        await page.getByLabel("Username").fill(`tester${timestamp}`);
-        await page.getByLabel("Email").fill(testEmail);
-        await page.getByLabel("Password").fill("testpass123");
-        await page.getByRole("button", { name: "Register" }).click();
-
-        await page.waitForURL(/.*\/login/);
-        await page.getByLabel("Email").fill(testEmail);
-        await page.getByLabel("Password").fill("testpass123");
-        await page.getByRole("button", { name: "Log in" }).click();
-        await expect(page.locator("body")).toContainText("Quest", { timeout: 15000 });
-
-        const response = await page.request.put("/api/pools", {
-            data: {
-                id: pool.id,
-                action: "draw",
-            },
-        });
-
-        expect(response.status()).toBe(400);
-        const body = await response.json();
+        const context = await browser.newContext({ baseURL: "http://localhost:3000", storageState });
+        let body: { error?: string };
+        try {
+            const response = await context.request.put("/api/pools", {
+                data: { id: pool.id, action: "draw" },
+            });
+            expect(response.status()).toBe(400);
+            body = await response.json();
+        } finally {
+            await context.close();
+        }
         expect(body.error).toContain("Pool incompleta");
     });
 
-    test("PUT /api/pools (action === 'draw') em jogo previamente DROPPED reativa para ACTIVE e zera porcentagem", async ({ page }) => {
-        // Criar 4 jogos de teste que ambos os jogadores oficiais já droparam no passado
-        const droppedGame1 = await prisma.game.create({
-            data: { title: "ApiTestGame Dropped 1", quest_type: "MAIN_QUEST" },
-        });
-        const droppedGame2 = await prisma.game.create({
-            data: { title: "ApiTestGame Dropped 2", quest_type: "MAIN_QUEST" },
-        });
-        const droppedGame3 = await prisma.game.create({
-            data: { title: "ApiTestGame Dropped 3", quest_type: "MAIN_QUEST" },
-        });
-        const droppedGame4 = await prisma.game.create({
-            data: { title: "ApiTestGame Dropped 4", quest_type: "MAIN_QUEST" },
-        });
+    test("PUT /api/pools (action === 'draw') em jogo previamente DROPPED reativa para ACTIVE e zera porcentagem", async ({
+        browser,
+    }) => {
+        const droppedGames = await Promise.all(
+            [1, 2, 3, 4].map((n) =>
+                prisma.game.create({
+                    data: {
+                        title: `ApiTestGameDropped_${suffix}_${n}`,
+                        quest_type: "MAIN_QUEST",
+                    },
+                }),
+            ),
+        );
+        createdGameIds.push(...droppedGames.map((g) => g.id));
 
-        // Registrar DROPPED com porcentagens e end_date para todos os jogos e usuários
-        for (const g of [droppedGame1, droppedGame2, droppedGame3, droppedGame4]) {
+        for (const g of droppedGames) {
             await prisma.gameProgress.createMany({
                 data: [
                     {
-                        user_id: testUserId1,
+                        user_id: user1Id,
                         game_id: g.id,
                         status: "DROPPED",
                         progress_percentage: 60,
                         end_date: new Date("2026-01-15"),
                     },
                     {
-                        user_id: testUserId2,
+                        user_id: user2Id,
                         game_id: g.id,
                         status: "DROPPED",
                         progress_percentage: 30,
@@ -235,53 +263,40 @@ test.describe("API Pools Draw Action Integration Tests", () => {
             });
         }
 
-        // Criar pool aberta com os 4 jogos distintos
         const pool = await prisma.pool.create({
             data: {
+                guild_id: guildId,
                 type: "MAIN_QUEST",
                 status: "OPEN",
                 entries: {
                     create: [
-                        { game_id: droppedGame1.id, user_id: testUserId1 },
-                        { game_id: droppedGame2.id, user_id: testUserId1 },
-                        { game_id: droppedGame3.id, user_id: testUserId2 },
-                        { game_id: droppedGame4.id, user_id: testUserId2 },
+                        { game_id: droppedGames[0].id, user_id: user1Id },
+                        { game_id: droppedGames[1].id, user_id: user1Id },
+                        { game_id: droppedGames[2].id, user_id: user2Id },
+                        { game_id: droppedGames[3].id, user_id: user2Id },
                     ],
                 },
             },
         });
+        createdPoolIds.push(pool.id);
 
-        const timestamp = Date.now();
-        const testEmail = `draw_tester${timestamp}@test.com`;
-        await page.goto("/register", { waitUntil: "load" });
-        await page.getByLabel("Username").fill(`tester${timestamp}`);
-        await page.getByLabel("Email").fill(testEmail);
-        await page.getByLabel("Password").fill("testpass123");
-        await page.getByRole("button", { name: "Register" }).click();
-
-        await page.waitForURL(/.*\/login/);
-        await page.getByLabel("Email").fill(testEmail);
-        await page.getByLabel("Password").fill("testpass123");
-        await page.getByRole("button", { name: "Log in" }).click();
-        await expect(page.locator("body")).toContainText("Quest", { timeout: 15000 });
-
-        const response = await page.request.put("/api/pools", {
-            data: {
-                id: pool.id,
-                action: "draw",
-            },
-        });
-
-        expect(response.status()).toBe(200);
-        const body = await response.json();
+        const context = await browser.newContext({ baseURL: "http://localhost:3000", storageState });
+        let body: { success?: boolean; winnerId?: string; error?: string };
+        try {
+            const response = await context.request.put("/api/pools", {
+                data: { id: pool.id, action: "draw" },
+            });
+            expect(response.status()).toBe(200);
+            body = await response.json();
+        } finally {
+            await context.close();
+        }
         expect(body.success).toBe(true);
         expect(body.winnerId).toBeDefined();
 
-        // Verificar que o GameProgress do vencedor foi reativado para ACTIVE para ambos os usuários oficiais
         const winnerProgresses = await prisma.gameProgress.findMany({
             where: { game_id: body.winnerId },
         });
-
         expect(winnerProgresses.length).toBe(2);
         for (const p of winnerProgresses) {
             expect(p.status).toBe("ACTIVE");
@@ -291,4 +306,3 @@ test.describe("API Pools Draw Action Integration Tests", () => {
         }
     });
 });
-

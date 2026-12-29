@@ -102,6 +102,11 @@ export const authRateLimiter = new InMemoryRateLimiter();
 export const aiHltbRateLimiter = new InMemoryRateLimiter();
 
 /**
+ * Instância singleton dedicada para buscas na API da IGDB
+ */
+export const igdbRateLimiter = new InMemoryRateLimiter();
+
+/**
  * Instância singleton dedicada para uploads de imagem
  */
 export const uploadRateLimiter = new InMemoryRateLimiter();

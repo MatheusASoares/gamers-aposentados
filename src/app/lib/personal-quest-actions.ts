@@ -1,13 +1,20 @@
 "use server";
 
+import { randomInt } from "node:crypto";
 import { prisma } from "@/lib/prisma";
+import { Prisma, QuestType } from "@prisma/client";
 import { auth } from "@/auth";
 import { revalidatePath } from "next/cache";
-import { QuestType } from "@prisma/client";
 import {
-    resolveProgressQuestType,
     buildProgressQuestTypeWhere,
+    personalGameInputSchema,
+    QuestDomainError,
+    rollPersonalQuestSchema,
 } from "@/lib/quest-validation";
+import {
+    getUserPersonalActiveQuestsCore,
+    type ActiveQuestDTO,
+} from "@/lib/personal-quests-core";
 
 export interface PersonalGameInput {
     title: string;
@@ -19,82 +26,18 @@ export interface PersonalGameInput {
     platform?: string | null;
 }
 
-export interface ActiveQuestDTO {
-    gameId: string;
-    title: string;
-    coverUrl: string | null;
-    artworkUrl: string | null;
-    questType: QuestType;
-    progressPercentage: number;
-    hltbTime: number | null;
-    status: string;
-}
-
 /**
- * Busca as quests ativas do usuário (Main e Side).
+ * Busca as quests ativas do usuário autenticado (Main e Side).
  */
-export async function getUserPersonalActiveQuests(userId?: string): Promise<{
+export async function getUserPersonalActiveQuests(): Promise<{
     activeMain: ActiveQuestDTO | null;
     activeSide: ActiveQuestDTO | null;
 }> {
-    let targetId = userId;
-    if (!targetId) {
-        const session = await auth();
-        targetId = session?.user?.id;
-    }
+    const session = await auth();
+    const targetId = session?.user?.id;
     if (!targetId) return { activeMain: null, activeSide: null };
 
-    try {
-        const activeProgresses = await prisma.gameProgress.findMany({
-            where: {
-                user_id: targetId,
-                status: "ACTIVE",
-            },
-            orderBy: {
-                updated_at: "desc",
-            },
-            include: {
-                game: true,
-            },
-        });
-
-        const mainProgress = activeProgresses.find(
-            (p) => resolveProgressQuestType(p) === "MAIN_QUEST",
-        );
-        const sideProgress = activeProgresses.find(
-            (p) => resolveProgressQuestType(p) === "SIDE_QUEST",
-        );
-
-        return {
-            activeMain: mainProgress
-                ? {
-                      gameId: mainProgress.game.id,
-                      title: mainProgress.game.title,
-                      coverUrl: mainProgress.game.cover_url,
-                      artworkUrl: mainProgress.game.artwork_url,
-                      questType: "MAIN_QUEST",
-                      progressPercentage: mainProgress.progress_percentage,
-                      hltbTime: mainProgress.game.hltb_time,
-                      status: mainProgress.status,
-                  }
-                : null,
-            activeSide: sideProgress
-                ? {
-                      gameId: sideProgress.game.id,
-                      title: sideProgress.game.title,
-                      coverUrl: sideProgress.game.cover_url,
-                      artworkUrl: sideProgress.game.artwork_url,
-                      questType: "SIDE_QUEST",
-                      progressPercentage: sideProgress.progress_percentage,
-                      hltbTime: sideProgress.game.hltb_time,
-                      status: sideProgress.status,
-                  }
-                : null,
-        };
-    } catch (error) {
-        console.error("Erro ao buscar quests ativas do usuário:", error);
-        return { activeMain: null, activeSide: null };
-    }
+    return getUserPersonalActiveQuestsCore(targetId);
 }
 
 /**
@@ -107,75 +50,109 @@ export async function setPersonalActiveQuest(data: PersonalGameInput) {
         return { success: false, error: "Usuário não autenticado." };
     }
 
+    const parsed = personalGameInputSchema.safeParse(data);
+    if (!parsed.success) {
+        return {
+            success: false,
+            error: parsed.error.issues[0]?.message || "Dados do jogo inválidos.",
+        };
+    }
+
+    const validData = parsed.data;
+    const normalizedIgdbId = validData.igdb_id ? validData.igdb_id.trim() || null : null;
+    const normalizedCoverUrl = validData.cover_url ? validData.cover_url.trim() || null : null;
+    const normalizedArtworkUrl = validData.artwork_url ? validData.artwork_url.trim() || null : null;
+
     try {
         const result = await prisma.$transaction(async (tx) => {
+            // 0. Lock pessimista no usuário para impedir ativação concorrente de duas quests na mesma categoria
+            await tx.$executeRaw`SELECT id FROM users WHERE id = ${session.user.id} FOR UPDATE`;
+
             // 1. Trava estrita: Se o usuário já tiver uma quest ACTIVE da mesma categoria, bloquear nova seleção
             const currentActive = await tx.gameProgress.findFirst({
                 where: {
                     user_id: session.user.id,
                     status: "ACTIVE",
-                    ...buildProgressQuestTypeWhere(data.quest_type),
+                    ...buildProgressQuestTypeWhere(validData.quest_type),
                 },
-                include: { game: true },
+                select: {
+                    game: { select: { title: true } },
+                },
             });
 
             if (currentActive) {
-                throw new Error(
-                    `Você já possui uma ${data.quest_type === "MAIN_QUEST" ? "Main Quest" : "Side Quest"} ativa ("${currentActive.game.title}"). Complete ou drope a quest atual antes de selecionar um novo jogo.`
+                throw new QuestDomainError(
+                    `Você já possui uma ${validData.quest_type === "MAIN_QUEST" ? "Main Quest" : "Side Quest"} ativa ("${currentActive.game.title}"). Complete ou drope a quest atual antes de selecionar um novo jogo.`
                 );
             }
 
             // 2. Localizar ou criar o registro do jogo
             let game = null;
-            if (data.igdb_id) {
+            if (normalizedIgdbId) {
                 game = await tx.game.findUnique({
-                    where: { igdb_id: String(data.igdb_id) },
+                    where: { igdb_id: normalizedIgdbId },
                 });
             }
 
             if (!game) {
                 game = await tx.game.findFirst({
-                    where: { title: { equals: data.title, mode: "insensitive" } },
+                    where: { title: { equals: validData.title, mode: "insensitive" } },
                 });
             }
 
             if (!game) {
                 game = await tx.game.create({
                     data: {
-                        title: data.title,
-                        igdb_id: data.igdb_id ? String(data.igdb_id) : null,
-                        cover_url: data.cover_url || null,
-                        artwork_url: data.artwork_url || null,
-                        quest_type: data.quest_type,
-                        hltb_time: data.hltb_time || null,
-                        platform: data.platform || "PC",
+                        title: validData.title,
+                        igdb_id: normalizedIgdbId,
+                        cover_url: normalizedCoverUrl,
+                        artwork_url: normalizedArtworkUrl,
+                        quest_type: validData.quest_type,
+                        hltb_time: validData.hltb_time ?? null,
+                        platform: validData.platform || "PC",
                         nominated_by_id: session.user.id,
                     },
                 });
             }
 
-            // 3. Criar ou atualizar o GameProgress deste jogo para ACTIVE
-            const userProgress = await tx.gameProgress.upsert({
+            // 3. Bloquear reativação de COMPLETED e resetar progresso ao reativar DROPPED/SUGGESTED
+            const existingProgress = await tx.gameProgress.findUnique({
                 where: {
                     user_id_game_id: {
                         user_id: session.user.id,
                         game_id: game.id,
                     },
                 },
-                update: {
-                    status: "ACTIVE",
-                    quest_type: data.quest_type,
-                    end_date: null,
-                },
-                create: {
-                    user_id: session.user.id,
-                    game_id: game.id,
-                    status: "ACTIVE",
-                    quest_type: data.quest_type,
-                    progress_percentage: 0,
-                    start_date: new Date(),
-                },
             });
+
+            if (existingProgress?.status === "COMPLETED") {
+                throw new QuestDomainError(
+                    "Este jogo já foi concluído e não pode ser reativado."
+                );
+            }
+
+            const now = new Date();
+            const userProgress = existingProgress
+                ? await tx.gameProgress.update({
+                      where: { id: existingProgress.id },
+                      data: {
+                          status: "ACTIVE",
+                          quest_type: validData.quest_type,
+                          progress_percentage: 0,
+                          start_date: now,
+                          end_date: null,
+                      },
+                  })
+                : await tx.gameProgress.create({
+                      data: {
+                          user_id: session.user.id,
+                          game_id: game.id,
+                          status: "ACTIVE",
+                          quest_type: validData.quest_type,
+                          progress_percentage: 0,
+                          start_date: now,
+                      },
+                  });
 
             return { success: true, game, userProgress };
         });
@@ -189,7 +166,7 @@ export async function setPersonalActiveQuest(data: PersonalGameInput) {
         console.error("Erro ao definir quest pessoal:", error);
         return {
             success: false,
-            error: error instanceof Error ? error.message : "Falha ao definir quest ativa.",
+            error: error instanceof QuestDomainError ? error.message : "Falha ao definir quest ativa.",
         };
     }
 }
@@ -207,37 +184,80 @@ export async function rollPersonalQuest(
         return { success: false, error: "Usuário não autenticado." };
     }
 
-    if (!candidates || candidates.length < 2) {
-        return { success: false, error: "São necessários pelo menos 2 jogos para sortear." };
+    const parsed = rollPersonalQuestSchema.safeParse({ candidates, questType });
+    if (!parsed.success) {
+        return {
+            success: false,
+            error: parsed.error.issues[0]?.message || "Candidatos inválidos para sorteio.",
+        };
     }
+
+    const { candidates: validCandidates, questType: validQuestType } = parsed.data;
 
     try {
         const result = await prisma.$transaction(async (tx) => {
+            // 0. Lock pessimista no usuário para impedir sorteio/ativação concorrente na mesma categoria
+            await tx.$executeRaw`SELECT id FROM users WHERE id = ${session.user.id} FOR UPDATE`;
+
             // 1. Trava estrita: Se o usuário já tiver uma quest ACTIVE da mesma categoria, bloquear novo sorteio
             const currentActive = await tx.gameProgress.findFirst({
                 where: {
                     user_id: session.user.id,
                     status: "ACTIVE",
-                    ...buildProgressQuestTypeWhere(questType),
+                    ...buildProgressQuestTypeWhere(validQuestType),
                 },
-                include: { game: true },
+                select: {
+                    game: { select: { title: true } },
+                },
             });
 
             if (currentActive) {
-                throw new Error(
-                    `Você já possui uma ${questType === "MAIN_QUEST" ? "Main Quest" : "Side Quest"} ativa ("${currentActive.game.title}"). Complete ou drope a quest atual antes de realizar um novo sorteio.`
+                throw new QuestDomainError(
+                    `Você já possui uma ${validQuestType === "MAIN_QUEST" ? "Main Quest" : "Side Quest"} ativa ("${currentActive.game.title}"). Complete ou drope a quest atual antes de realizar um novo sorteio.`
                 );
             }
 
-            // 2. Sortear um vencedor aleatório
-            const randomIndex = Math.floor(Math.random() * candidates.length);
-            const picked = candidates[randomIndex];
+            // 2. Verificar se algum candidato já foi concluído pelo usuário antes de sortear
+            const orFilters: Prisma.GameWhereInput[] = [];
+            for (const candidate of validCandidates) {
+                const igdbId = candidate.igdb_id ? candidate.igdb_id.trim() : "";
+                if (igdbId) {
+                    orFilters.push({ igdb_id: igdbId });
+                }
+                orFilters.push({ title: { equals: candidate.title, mode: "insensitive" } });
+            }
 
-            // 3. Localizar ou criar o jogo vencedor
+            if (orFilters.length > 0) {
+                const completedProgress = await tx.gameProgress.findFirst({
+                    where: {
+                        user_id: session.user.id,
+                        status: "COMPLETED",
+                        game: { OR: orFilters },
+                    },
+                    select: {
+                        game: { select: { title: true } },
+                    },
+                });
+
+                if (completedProgress) {
+                    throw new QuestDomainError(
+                        `Um ou mais jogos selecionados já foram concluídos ("${completedProgress.game.title}") e não podem ser sorteados novamente.`
+                    );
+                }
+            }
+
+            // 3. Sortear um vencedor aleatório (CSPRNG)
+            const randomIndex = randomInt(0, validCandidates.length);
+            const picked = validCandidates[randomIndex];
+            const pickedIgdbId = picked.igdb_id ? picked.igdb_id.trim() || null : null;
+            const pickedCoverUrl = picked.cover_url ? picked.cover_url.trim() || null : null;
+            const pickedArtworkUrl = picked.artwork_url ? picked.artwork_url.trim() || null : null;
+
+            // 4. Localizar ou criar o jogo vencedor
             let game = null;
-            if (picked.igdb_id) {
+            if (pickedIgdbId) {
                 game = await tx.game.findUnique({
-                    where: { igdb_id: String(picked.igdb_id) },
+                    where: { igdb_id: pickedIgdbId },
                 });
             }
 
@@ -251,39 +271,55 @@ export async function rollPersonalQuest(
                 game = await tx.game.create({
                     data: {
                         title: picked.title,
-                        igdb_id: picked.igdb_id ? String(picked.igdb_id) : null,
-                        cover_url: picked.cover_url || null,
-                        artwork_url: picked.artwork_url || null,
-                        quest_type: questType,
-                        hltb_time: picked.hltb_time || null,
+                        igdb_id: pickedIgdbId,
+                        cover_url: pickedCoverUrl,
+                        artwork_url: pickedArtworkUrl,
+                        quest_type: validQuestType,
+                        hltb_time: picked.hltb_time ?? null,
                         platform: picked.platform || "PC",
                         nominated_by_id: session.user.id,
                     },
                 });
             }
 
-            // 4. Salvar progresso ACTIVE
-            const userProgress = await tx.gameProgress.upsert({
+            // 5. Garantir que o jogo vencedor não esteja COMPLETED e resetar progresso ao reativar DROPPED/SUGGESTED
+            const existingProgress = await tx.gameProgress.findUnique({
                 where: {
                     user_id_game_id: {
                         user_id: session.user.id,
                         game_id: game.id,
                     },
                 },
-                update: {
-                    status: "ACTIVE",
-                    quest_type: questType,
-                    end_date: null,
-                },
-                create: {
-                    user_id: session.user.id,
-                    game_id: game.id,
-                    status: "ACTIVE",
-                    quest_type: questType,
-                    progress_percentage: 0,
-                    start_date: new Date(),
-                },
             });
+
+            if (existingProgress?.status === "COMPLETED") {
+                throw new QuestDomainError(
+                    "Este jogo já foi concluído e não pode ser sorteado novamente."
+                );
+            }
+
+            const now = new Date();
+            const userProgress = existingProgress
+                ? await tx.gameProgress.update({
+                      where: { id: existingProgress.id },
+                      data: {
+                          status: "ACTIVE",
+                          quest_type: validQuestType,
+                          progress_percentage: 0,
+                          start_date: now,
+                          end_date: null,
+                      },
+                  })
+                : await tx.gameProgress.create({
+                      data: {
+                          user_id: session.user.id,
+                          game_id: game.id,
+                          status: "ACTIVE",
+                          quest_type: validQuestType,
+                          progress_percentage: 0,
+                          start_date: now,
+                      },
+                  });
 
             return { success: true, game, userProgress };
         });
@@ -297,7 +333,7 @@ export async function rollPersonalQuest(
         console.error("Erro ao sortear quest pessoal:", error);
         return {
             success: false,
-            error: error instanceof Error ? error.message : "Falha ao realizar sorteio.",
+            error: error instanceof QuestDomainError ? error.message : "Falha ao realizar sorteio.",
         };
     }
 }

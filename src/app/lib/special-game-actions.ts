@@ -7,6 +7,10 @@ import { revalidatePath } from "next/cache";
 import { isRandomizerPlayer, RANDOMIZER_PLAYER_EMAILS } from "@/lib/randomizer-players";
 import { getRandomizerStatus } from "./quest-actions";
 import { validateGameEligibilityForPool } from "./pool-actions";
+import {
+    calculateSpecialProposalThresholds,
+    specialGameInputSchema,
+} from "@/lib/quest-validation";
 
 import { getActiveGuild } from "@/app/lib/guild-actions";
 
@@ -20,6 +24,8 @@ export interface SpecialProposalDTO {
     existing_game_id: string | null;
     proposer_id: string;
     guild_id?: string | null;
+    active_member_count?: number;
+    approval_quorum?: number;
     proposer: {
         id: string;
         name: string | null;
@@ -89,7 +95,29 @@ export async function proposeSpecialGame(
         };
     }
 
+    const parsedGame = specialGameInputSchema.safeParse(game);
+    if (!parsedGame.success) {
+        return {
+            success: false,
+            error: parsedGame.error.issues[0]?.message || "Dados do jogo especial inválidos.",
+        };
+    }
+    const validGame = parsedGame.data;
+
     const typeEnum: QuestType = questType === "MAIN" ? "MAIN_QUEST" : "SIDE_QUEST";
+
+    if (guildId) {
+        const guildConfig = await prisma.guild.findUnique({
+            where: { id: guildId },
+            select: { quest_mode: true },
+        });
+        if (guildConfig?.quest_mode === "ONLY_MAIN" && typeEnum === "SIDE_QUEST") {
+            return {
+                success: false,
+                error: "Esta guilda está configurada para jogar apenas Main Quests.",
+            };
+        }
+    }
 
     // Validar se já existe um jogo ativo travado
     const status = await getRandomizerStatus(typeEnum, guildId || undefined);
@@ -105,6 +133,16 @@ export async function proposeSpecialGame(
             // Lock pessimista na guilda para impedir propostas PENDING duplicadas simultâneas
             if (guildId) {
                 await tx.$executeRaw`SELECT id FROM guilds WHERE id = ${guildId} FOR UPDATE`;
+
+                const freshGuild = await tx.guild.findUnique({
+                    where: { id: guildId },
+                    select: { quest_mode: true },
+                });
+                if (freshGuild?.quest_mode === "ONLY_MAIN" && typeEnum === "SIDE_QUEST") {
+                    return {
+                        error: "Esta guilda está configurada para jogar apenas Main Quests.",
+                    } as const;
+                }
             }
 
             // Verificar se já existe uma proposta pendente para esta categoria
@@ -122,9 +160,31 @@ export async function proposeSpecialGame(
                 } as const;
             }
 
-            // Se for jogo já existente no banco, validar elegibilidade
-            if (game.id) {
-                const eligibility = await validateGameEligibilityForPool(tx, game.id, guildId || undefined);
+            // Verificar elegibilidade por id, igdbId ou título (case-insensitive)
+            let existingGame = null;
+            if (validGame.id) {
+                existingGame = await tx.game.findUnique({
+                    where: { id: validGame.id },
+                    select: { id: true },
+                });
+            } else {
+                existingGame = await tx.game.findFirst({
+                    where: {
+                        OR: [
+                            validGame.igdbId ? { igdb_id: validGame.igdbId } : undefined,
+                            { title: { equals: validGame.nome, mode: "insensitive" } },
+                        ].filter(Boolean) as Prisma.GameWhereInput[],
+                    },
+                    select: { id: true },
+                });
+            }
+
+            if (existingGame) {
+                const eligibility = await validateGameEligibilityForPool(
+                    tx,
+                    existingGame.id,
+                    guildId || undefined,
+                );
                 if (!eligibility.eligible) {
                     return {
                         error: `Jogo inelegível: ${eligibility.error}`,
@@ -136,10 +196,10 @@ export async function proposeSpecialGame(
                 data: {
                     quest_type: typeEnum,
                     status: "PENDING",
-                    igdb_id: game.igdbId || null,
-                    game_title: game.nome,
-                    game_cover_url: game.imageUrl || null,
-                    existing_game_id: game.id || null,
+                    igdb_id: validGame.igdbId || null,
+                    game_title: validGame.nome,
+                    game_cover_url: validGame.imageUrl || null,
+                    existing_game_id: validGame.id || existingGame?.id || null,
                     proposer_id: userId,
                     guild_id: guildId || null,
                     votes: {
@@ -151,11 +211,11 @@ export async function proposeSpecialGame(
                 },
                 include: {
                     proposer: {
-                        select: { id: true, name: true, username: true, email: true },
+                        select: { id: true, name: true, username: true },
                     },
                     votes: {
                         include: {
-                            user: { select: { id: true, name: true, username: true, email: true } },
+                            user: { select: { id: true, name: true, username: true } },
                         },
                     },
                 },
@@ -178,7 +238,7 @@ export async function proposeSpecialGame(
 
         return {
             success: true,
-            message: `Proposta de Pausa Ativa para "${game.nome}" enviada com sucesso! Aguardando confirmação da guilda.`,
+            message: `Proposta de Pausa Ativa para "${validGame.nome}" enviada com sucesso! Aguardando confirmação da guilda.`,
             proposal,
         };
     } catch (err) {
@@ -206,9 +266,16 @@ export async function voteSpecialGameProposal(proposalId: string, approved: bool
     try {
         const proposal = await prisma.specialGameProposal.findUnique({
             where: { id: proposalId },
-            include: {
-                votes: true,
-                proposer: true,
+            select: {
+                id: true,
+                status: true,
+                guild_id: true,
+                quest_type: true,
+                proposer_id: true,
+                game_title: true,
+                igdb_id: true,
+                game_cover_url: true,
+                existing_game_id: true,
             },
         });
 
@@ -235,12 +302,15 @@ export async function voteSpecialGameProposal(proposalId: string, approved: bool
         // Se o voto for de RECUSA (Rejeição)
         if (!approved) {
             const rejectResult = await prisma.$transaction(async (tx) => {
-                // Lock pessimista na proposta para evitar corrida entre aprovação e rejeição simultâneas
+                // Ordem canônica de locks: guilds -> special_game_proposals
+                if (proposal.guild_id) {
+                    await tx.$executeRaw`SELECT id FROM guilds WHERE id = ${proposal.guild_id} FOR UPDATE`;
+                }
                 await tx.$executeRaw`SELECT id FROM special_game_proposals WHERE id = ${proposal.id} FOR UPDATE`;
 
                 const lockedProposal = await tx.specialGameProposal.findUnique({
                     where: { id: proposal.id },
-                    select: { status: true },
+                    select: { status: true, guild_id: true },
                 });
 
                 if (!lockedProposal || lockedProposal.status !== "PENDING") {
@@ -267,12 +337,45 @@ export async function voteSpecialGameProposal(proposalId: string, approved: bool
                     },
                 });
 
-                await tx.specialGameProposal.update({
-                    where: { id: proposal.id },
-                    data: { status: "REJECTED" },
+                let activeUserIds: string[] = [];
+                if (lockedProposal.guild_id) {
+                    const guildMembers = await tx.guildMember.findMany({
+                        where: { guild_id: lockedProposal.guild_id, is_active: true },
+                        select: { user_id: true },
+                    });
+                    activeUserIds = guildMembers.map((m) => m.user_id);
+                } else {
+                    const officialUsers = await tx.user.findMany({
+                        where: { email: { in: RANDOMIZER_PLAYER_EMAILS } },
+                        select: { id: true },
+                    });
+                    activeUserIds = officialUsers.map((u) => u.id);
+                }
+
+                const rejectedVotes = await tx.specialGameVote.count({
+                    where: {
+                        proposal_id: proposal.id,
+                        approved: false,
+                        ...(activeUserIds.length > 0 ? { user_id: { in: activeUserIds } } : {}),
+                    },
                 });
 
-                return { aborted: false as const };
+                const { rejectThreshold } = calculateSpecialProposalThresholds(activeUserIds.length);
+                const shouldReject = rejectedVotes >= rejectThreshold;
+
+                if (shouldReject) {
+                    await tx.specialGameProposal.update({
+                        where: { id: proposal.id },
+                        data: { status: "REJECTED" },
+                    });
+                }
+
+                return {
+                    aborted: false as const,
+                    rejected: shouldReject,
+                    rejectedVotes,
+                    rejectThreshold,
+                };
             });
 
             if (rejectResult.aborted) {
@@ -285,16 +388,27 @@ export async function voteSpecialGameProposal(proposalId: string, approved: bool
             revalidatePath("/randomizer");
             revalidatePath("/");
 
+            if (rejectResult.rejected) {
+                return {
+                    success: true,
+                    status: "REJECTED" as const,
+                    message: `Proposta de Pausa Ativa para "${proposal.game_title}" foi recusada.`,
+                };
+            }
+
             return {
                 success: true,
-                status: "REJECTED" as const,
-                message: `Proposta de Pausa Ativa para "${proposal.game_title}" foi recusada.`,
+                status: "PENDING" as const,
+                message: `Voto de recusa registrado (${rejectResult.rejectedVotes}/${rejectResult.rejectThreshold} para rejeição). Aguardando demais membros.`,
             };
         }
 
         // Se o voto for de APROVAÇÃO
         const result = await prisma.$transaction(async (tx) => {
-            // 0. Lock pessimista na proposta para evitar duplicação de pools especiais por votos concorrentes
+            // 0. Ordem canônica de locks: guilds -> special_game_proposals (evita corrida entre aprovação/sorteio e deadlock)
+            if (proposal.guild_id) {
+                await tx.$executeRaw`SELECT id FROM guilds WHERE id = ${proposal.guild_id} FOR UPDATE`;
+            }
             await tx.$executeRaw`SELECT id FROM special_game_proposals WHERE id = ${proposal.id} FOR UPDATE`;
 
             const lockedProposal = await tx.specialGameProposal.findUnique({
@@ -307,6 +421,22 @@ export async function voteSpecialGameProposal(proposalId: string, approved: bool
                     aborted: true as const,
                     error: `Esta proposta não está mais aberta para votação (Status atual: ${lockedProposal?.status ?? "UNKNOWN"}).`,
                 };
+            }
+
+            if (lockedProposal.guild_id) {
+                const guildConfig = await tx.guild.findUnique({
+                    where: { id: lockedProposal.guild_id },
+                    select: { quest_mode: true },
+                });
+                if (
+                    guildConfig?.quest_mode === "ONLY_MAIN" &&
+                    lockedProposal.quest_type === "SIDE_QUEST"
+                ) {
+                    return {
+                        aborted: true as const,
+                        error: "Esta guilda está configurada para jogar apenas Main Quests.",
+                    };
+                }
             }
 
             // 1. Registra o voto afirmativo
@@ -327,19 +457,11 @@ export async function voteSpecialGameProposal(proposalId: string, approved: bool
                 },
             });
 
-            // 2. Busca todos os votos positivos da proposta
-            const approvedVotes = await tx.specialGameVote.findMany({
-                where: {
-                    proposal_id: proposal.id,
-                    approved: true,
-                },
-            });
-
             // Identificar os membros participantes da guilda ou fundadores
             let activeUserIds: string[] = [];
-            if (proposal.guild_id) {
+            if (lockedProposal.guild_id) {
                 const guildMembers = await tx.guildMember.findMany({
-                    where: { guild_id: proposal.guild_id, is_active: true },
+                    where: { guild_id: lockedProposal.guild_id, is_active: true },
                     select: { user_id: true },
                 });
                 activeUserIds = guildMembers.map((m) => m.user_id);
@@ -351,17 +473,26 @@ export async function voteSpecialGameProposal(proposalId: string, approved: bool
                 activeUserIds = officialUsers.map((u) => u.id);
             }
 
-            // Quórum: mínimo de 2 aprovações (ou o total de membros se houver menos de 2)
-            const targetQuorum = Math.min(2, Math.max(1, activeUserIds.length));
-            const quorumReached = approvedVotes.length >= targetQuorum;
+            // 2. Conta votos positivos de membros ativos
+            const approvedVotesCount = await tx.specialGameVote.count({
+                where: {
+                    proposal_id: proposal.id,
+                    approved: true,
+                    ...(activeUserIds.length > 0 ? { user_id: { in: activeUserIds } } : {}),
+                },
+            });
+
+            // Quórum por maioria simples (mín. 2 para N >= 2, 1 para N = 1)
+            const { approvalQuorum } = calculateSpecialProposalThresholds(activeUserIds.length);
+            const quorumReached = approvedVotesCount >= approvalQuorum;
 
             if (quorumReached) {
-                // Revalidar dentro da transação se a categoria não ficou travada por um sorteio concorrente
-                if (proposal.guild_id && activeUserIds.length > 0) {
+                // Revalidar dentro da transação (sob lock da guilda) se a categoria não ficou travada por um sorteio concorrente
+                if (lockedProposal.guild_id && activeUserIds.length > 0) {
                     const lastPool = await tx.pool.findFirst({
                         where: {
-                            guild_id: proposal.guild_id,
-                            type: proposal.quest_type,
+                            guild_id: lockedProposal.guild_id,
+                            type: lockedProposal.quest_type,
                             winner_game_id: { not: null },
                         },
                         orderBy: { created_at: "desc" },
@@ -386,13 +517,7 @@ export async function voteSpecialGameProposal(proposalId: string, approved: bool
                     }
                 }
 
-                // 3. Atualiza status da proposta para ACCEPTED
-                await tx.specialGameProposal.update({
-                    where: { id: proposal.id },
-                    data: { status: "ACCEPTED" },
-                });
-
-                // 4. Cria ou atualiza o Game com a tag is_special_release: true
+                // 3. Localiza ou cria o Game com a tag is_special_release: true (revalidando elegibilidade antes de aceitar)
                 let dbGame;
                 if (proposal.existing_game_id) {
                     dbGame = await tx.game.findUnique({
@@ -403,11 +528,32 @@ export async function voteSpecialGameProposal(proposalId: string, approved: bool
                         where: {
                             OR: [
                                 proposal.igdb_id ? { igdb_id: proposal.igdb_id } : undefined,
-                                { title: proposal.game_title },
+                                { title: { equals: proposal.game_title, mode: "insensitive" } },
                             ].filter(Boolean) as Prisma.GameWhereInput[],
                         },
                     });
                 }
+
+                if (dbGame) {
+                    const eligibility = await validateGameEligibilityForPool(
+                        tx,
+                        dbGame.id,
+                        lockedProposal.guild_id || undefined,
+                        activeUserIds,
+                    );
+                    if (!eligibility.eligible) {
+                        return {
+                            aborted: true as const,
+                            error: `Jogo inelegível: ${eligibility.error}`,
+                        };
+                    }
+                }
+
+                // 4. Atualiza status da proposta para ACCEPTED
+                await tx.specialGameProposal.update({
+                    where: { id: proposal.id },
+                    data: { status: "ACCEPTED" },
+                });
 
                 if (!dbGame) {
                     dbGame = await tx.game.create({
@@ -434,8 +580,8 @@ export async function voteSpecialGameProposal(proposalId: string, approved: bool
                 // 5. Cria uma Pool fechada dedicada para a Special Release (com guild_id)
                 const specialPool = await tx.pool.create({
                     data: {
-                        guild_id: proposal.guild_id || null,
-                        type: proposal.quest_type,
+                        guild_id: lockedProposal.guild_id || null,
+                        type: lockedProposal.quest_type,
                         status: "CLOSED",
                         winner_game_id: dbGame.id,
                         is_special: true,
@@ -453,28 +599,33 @@ export async function voteSpecialGameProposal(proposalId: string, approved: bool
                     },
                 });
 
-                // 7. Ativa o GameProgress para os usuários da guilda
-                for (const memberId of activeUserIds) {
-                    await tx.gameProgress.upsert({
-                        where: {
-                            user_id_game_id: {
-                                user_id: memberId,
-                                game_id: dbGame.id,
-                            },
-                        },
-                        update: {
-                            status: "ACTIVE",
-                            quest_type: proposal.quest_type,
-                            start_date: new Date(),
-                            end_date: null,
-                        },
-                        create: {
+                // 7. Ativa o GameProgress em lote para os usuários da guilda (resetando DROPPED/SUGGESTED e preservando COMPLETED)
+                if (activeUserIds.length > 0) {
+                    const now = new Date();
+                    await tx.gameProgress.createMany({
+                        data: activeUserIds.map((memberId) => ({
                             user_id: memberId,
                             game_id: dbGame.id,
-                            status: "ACTIVE",
-                            quest_type: proposal.quest_type,
+                            status: "ACTIVE" as const,
+                            quest_type: lockedProposal.quest_type,
                             progress_percentage: 0,
-                            start_date: new Date(),
+                            start_date: now,
+                        })),
+                        skipDuplicates: true,
+                    });
+
+                    await tx.gameProgress.updateMany({
+                        where: {
+                            game_id: dbGame.id,
+                            user_id: { in: activeUserIds },
+                            status: { in: ["SUGGESTED", "DROPPED"] },
+                        },
+                        data: {
+                            status: "ACTIVE",
+                            quest_type: lockedProposal.quest_type,
+                            progress_percentage: 0,
+                            start_date: now,
+                            end_date: null,
                         },
                     });
                 }
@@ -490,7 +641,7 @@ export async function voteSpecialGameProposal(proposalId: string, approved: bool
             return {
                 quorumReached: false,
                 status: "PENDING" as const,
-                votesCount: approvedVotes.length,
+                votesCount: approvedVotesCount,
             };
         });
 
@@ -532,34 +683,45 @@ export async function cancelSpecialGameProposal(proposalId: string) {
     const userId = session.user.id;
 
     try {
-        const proposal = await prisma.specialGameProposal.findUnique({
-            where: { id: proposalId },
+        const txResult = await prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT id FROM special_game_proposals WHERE id = ${proposalId} FOR UPDATE`;
+
+            const proposal = await tx.specialGameProposal.findUnique({
+                where: { id: proposalId },
+                select: { id: true, status: true, proposer_id: true, guild_id: true },
+            });
+
+            if (!proposal) {
+                return { success: false as const, error: "Proposta não encontrada." };
+            }
+
+            if (proposal.status !== "PENDING") {
+                return {
+                    success: false as const,
+                    error: "Apenas propostas pendentes podem ser canceladas.",
+                };
+            }
+
+            // Validação BOLA / IDOR de Permissão de Cancelamento
+            const permission = await validateSpecialGameCancelPermission(proposal, userId);
+            if (!permission.allowed) {
+                return {
+                    success: false as const,
+                    error: permission.error || "Você não tem permissão para cancelar esta proposta.",
+                };
+            }
+
+            await tx.specialGameProposal.update({
+                where: { id: proposal.id },
+                data: { status: "CANCELLED" },
+            });
+
+            return { success: true as const };
         });
 
-        if (!proposal) {
-            return { success: false, error: "Proposta não encontrada." };
+        if (!txResult.success) {
+            return txResult;
         }
-
-        if (proposal.status !== "PENDING") {
-            return {
-                success: false,
-                error: "Apenas propostas pendentes podem ser canceladas.",
-            };
-        }
-
-        // Validação BOLA / IDOR de Permissão de Cancelamento
-        const permission = await validateSpecialGameCancelPermission(proposal, userId);
-        if (!permission.allowed) {
-            return {
-                success: false,
-                error: permission.error || "Você não tem permissão para cancelar esta proposta.",
-            };
-        }
-
-        await prisma.specialGameProposal.update({
-            where: { id: proposal.id },
-            data: { status: "CANCELLED" },
-        });
 
         revalidatePath("/randomizer");
         revalidatePath("/");
@@ -613,26 +775,64 @@ export async function getPendingSpecialGameProposals(questType?: "MAIN" | "SIDE"
             return [];
         }
 
-        const proposals = await prisma.specialGameProposal.findMany({
-            where: {
-                status: "PENDING",
-                guild_id: targetGuildId,
-                ...(typeEnum ? { quest_type: typeEnum } : {}),
-            },
-            include: {
-                proposer: {
-                    select: { id: true, name: true, username: true },
+        const [proposals, activeMemberCount] = await Promise.all([
+            prisma.specialGameProposal.findMany({
+                where: {
+                    status: "PENDING",
+                    guild_id: targetGuildId,
+                    ...(typeEnum ? { quest_type: typeEnum } : {}),
                 },
-                votes: {
-                    include: {
-                        user: { select: { id: true, name: true, username: true } },
+                include: {
+                    proposer: {
+                        select: { id: true, name: true, username: true },
+                    },
+                    votes: {
+                        include: {
+                            user: { select: { id: true, name: true, username: true } },
+                        },
                     },
                 },
-            },
-            orderBy: { created_at: "desc" },
-        });
+                orderBy: { created_at: "desc" },
+            }),
+            prisma.guildMember.count({
+                where: {
+                    guild_id: targetGuildId,
+                    is_active: true,
+                },
+            }),
+        ]);
 
-        return proposals as unknown as SpecialProposalDTO[];
+        const { approvalQuorum } = calculateSpecialProposalThresholds(activeMemberCount);
+
+        return proposals.map((proposal): SpecialProposalDTO => ({
+            id: proposal.id,
+            quest_type: proposal.quest_type,
+            status: proposal.status,
+            igdb_id: proposal.igdb_id,
+            game_title: proposal.game_title,
+            game_cover_url: proposal.game_cover_url,
+            existing_game_id: proposal.existing_game_id,
+            proposer_id: proposal.proposer_id,
+            guild_id: proposal.guild_id,
+            proposer: {
+                id: proposal.proposer.id,
+                name: proposal.proposer.name,
+                username: proposal.proposer.username,
+            },
+            votes: proposal.votes.map((vote) => ({
+                id: vote.id,
+                user_id: vote.user_id,
+                approved: vote.approved,
+                user: {
+                    id: vote.user.id,
+                    name: vote.user.name,
+                    username: vote.user.username,
+                },
+            })),
+            created_at: proposal.created_at,
+            active_member_count: activeMemberCount,
+            approval_quorum: approvalQuorum,
+        }));
     } catch (err) {
         console.error("Erro ao buscar propostas pendentes:", err);
         return [];

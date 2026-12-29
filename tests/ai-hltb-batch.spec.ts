@@ -13,8 +13,8 @@ test.describe("AI HLTB: Batch Updates & Intelligent Case-Insensitive Cache (Audi
     });
 
     test("invalid request body validation (empty, missing or > 6 titles) returns 400 Bad Request", async ({ page }) => {
-        const timestamp = Date.now();
-        const testEmail = `hltb_val_${timestamp}@test.com`;
+        const timestamp = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+        const testEmail = `hltb_val_${timestamp}@e2e.local`;
         const testPassword = "testPassword123";
 
         // Create test user
@@ -28,56 +28,48 @@ test.describe("AI HLTB: Batch Updates & Intelligent Case-Insensitive Cache (Audi
         });
 
         try {
-            // Log in
+            // Log in (PT-BR)
             await page.goto("/login", { waitUntil: "load" });
-            await page.getByLabel("Email").fill(testEmail);
-            await page.getByLabel("Password").fill(testPassword);
-            await page.getByRole("button", { name: "Log in" }).click();
-            await expect(page.locator("body")).toContainText("Quest", { timeout: 15000 });
+            await page.getByLabel("E-mail").fill(testEmail);
+            await page.getByLabel("Senha").fill(testPassword);
+            await page.getByRole("button", { name: "Entrar" }).click();
+            await expect(page.locator("body")).toContainText(`@hltb_val_${timestamp}`, {
+                timeout: 15000,
+            });
 
             // 1. Missing titles array
-            const resNoTitles = await page.evaluate(async () => {
-                const res = await fetch("/api/ai/hltb", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({}),
-                });
-                return { status: res.status, body: await res.json() };
+            const resNoTitles = await page.request.post("/api/ai/hltb", {
+                data: {},
             });
-            expect(resNoTitles.status).toBe(400);
+            expect(resNoTitles.status()).toBe(400);
 
             // 2. Empty titles array
-            const resEmptyTitles = await page.evaluate(async () => {
-                const res = await fetch("/api/ai/hltb", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ titles: [] }),
-                });
-                return { status: res.status, body: await res.json() };
+            const resEmptyTitles = await page.request.post("/api/ai/hltb", {
+                data: { titles: [] },
             });
-            expect(resEmptyTitles.status).toBe(400);
+            expect(resEmptyTitles.status()).toBe(400);
 
-            // 3. More than 6 titles
-            const resTooMany = await page.evaluate(async () => {
-                const res = await fetch("/api/ai/hltb", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        titles: ["G1", "G2", "G3", "G4", "G5", "G6", "G7"],
-                    }),
-                });
-                return { status: res.status, body: await res.json() };
+            // 3. More than 6 distinct titles
+            const resTooMany = await page.request.post("/api/ai/hltb", {
+                data: { titles: ["G1", "G2", "G3", "G4", "G5", "G6", "G7"] },
             });
-            expect(resTooMany.status).toBe(400);
-            expect(resTooMany.body.error).toContain("Maximum of 6 titles");
+            expect(resTooMany.status()).toBe(400);
+            expect((await resTooMany.json()).error).toContain("Maximum of 6 titles");
+
+            // 4. More than 20 raw titles (C3 DoS guard)
+            const resTooManyRaw = await page.request.post("/api/ai/hltb", {
+                data: { titles: Array.from({ length: 21 }, () => "Duplicate Title") },
+            });
+            expect(resTooManyRaw.status()).toBe(400);
+            expect((await resTooManyRaw.json()).error).toContain("Maximum of 20 raw titles");
         } finally {
             await prisma.user.delete({ where: { id: user.id } });
         }
     });
 
     test("case-insensitive cache and deduplication returns instant results without calling AI (token savings)", async ({ page }) => {
-        const timestamp = Date.now();
-        const testEmail = `hltb_cache_${timestamp}@test.com`;
+        const timestamp = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+        const testEmail = `hltb_cache_${timestamp}@e2e.local`;
         const testPassword = "testPassword123";
 
         // Create test user and cached games in DB
@@ -107,31 +99,26 @@ test.describe("AI HLTB: Batch Updates & Intelligent Case-Insensitive Cache (Audi
         });
 
         try {
-            // Log in
+            // Log in (PT-BR)
             await page.goto("/login", { waitUntil: "load" });
-            await page.getByLabel("Email").fill(testEmail);
-            await page.getByLabel("Password").fill(testPassword);
-            await page.getByRole("button", { name: "Log in" }).click();
-            await expect(page.locator("body")).toContainText("Quest", { timeout: 15000 });
+            await page.getByLabel("E-mail").fill(testEmail);
+            await page.getByLabel("Senha").fill(testPassword);
+            await page.getByRole("button", { name: "Entrar" }).click();
+            await expect(page.locator("body")).toContainText(`@hltb_cache_${timestamp}`, {
+                timeout: 15000,
+            });
 
             // Request with lowercase, uppercase and trailing spaces + duplicates
-            const cacheResult = await page.evaluate(async (params) => {
-                const res = await fetch("/api/ai/hltb", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        titles: [
-                            params.title1.toLowerCase(),
-                            `  ${params.title1}  `,
-                            params.title2.toUpperCase(),
-                        ],
-                    }),
-                });
-                return { status: res.status, body: await res.json() };
-            }, {
-                title1: `Chrono Trigger Special ${timestamp}`,
-                title2: `Final Fantasy VI Special ${timestamp}`,
+            const cacheRes = await page.request.post("/api/ai/hltb", {
+                data: {
+                    titles: [
+                        `Chrono Trigger Special ${timestamp}`.toLowerCase(),
+                        `  Chrono Trigger Special ${timestamp}  `,
+                        `Final Fantasy VI Special ${timestamp}`.toUpperCase(),
+                    ],
+                },
             });
+            const cacheResult = { status: cacheRes.status(), body: await cacheRes.json() };
 
             expect(cacheResult.status).toBe(200);
             expect(cacheResult.body.results).toBeDefined();

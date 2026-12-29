@@ -18,8 +18,9 @@ import Image from "next/image";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { QuestHistoryCard } from "./QuestHistoryCard";
-import { getQuestHistoryByYear, getUserPersonalQuestHistory, type PersonalQuestHistoryItem } from "@/app/lib/history-actions";
+import { getQuestHistoryByYear, getUserPersonalQuestHistory } from "@/app/lib/history-actions";
 import type { QuestHistoryData } from "@/app/lib/history-actions";
+import type { PersonalQuestHistoryItem } from "@/lib/personal-quests-core";
 import { AppDropdown, type AppDropdownOption } from "@/components/ui/app-dropdown";
 
 type QuestTypeFilter = "ALL" | "MAIN" | "SIDE";
