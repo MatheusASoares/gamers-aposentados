@@ -12,6 +12,34 @@ export const NOTICE_BOARD_CONTRACT_TITLE_MAX = 120;
 export const NOTICE_BOARD_CONTRACT_OBJECTIVE_MIN = 10;
 export const NOTICE_BOARD_CONTRACT_OBJECTIVE_MAX = 600;
 
+export function getRecommendedContractRange(
+    hltbTime: number | null,
+    isMainQuest: boolean
+): { min: number; max: number; label: string } {
+    if (hltbTime !== null) {
+        if (hltbTime < 10) {
+            return { min: 4, max: 5, label: "4 a 5 contratos (jogo curto < 10h)" };
+        }
+        if (hltbTime < 25) {
+            return { min: 6, max: 8, label: "6 a 8 contratos (campanha média de 10h a 25h)" };
+        }
+        if (hltbTime < 45) {
+            return { min: 8, max: 10, label: "8 a 10 contratos (campanha longa de 25h a 45h)" };
+        }
+        return { min: 10, max: 12, label: "10 a 12 contratos (campanha épica >= 45h)" };
+    }
+
+    if (isMainQuest) {
+        return {
+            min: 6,
+            max: 9,
+            label: "6 a 9 contratos (campanha principal sem estimativa HLTB)",
+        };
+    }
+
+    return { min: 4, max: 5, label: "4 a 5 contratos (jogo curto sem estimativa HLTB)" };
+}
+
 export type NoticeBoardActionResult =
     | { success: true; cached?: boolean }
     | { success: false; error: string };

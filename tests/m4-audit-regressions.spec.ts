@@ -11,6 +11,7 @@ import {
 } from "../src/lib/notice-board-core";
 import {
     NoticeBoardDomainError,
+    getRecommendedContractRange,
     getSafeNoticeBoardErrorMessage,
     parseContractProgressId,
     parseGeneratedContracts,
@@ -716,6 +717,22 @@ test.describe("M4 Audit Regressions — A1 & M1 (Progressão LIFO, Deadlock & Pe
         }
 
         expect(violations).toEqual([]);
+    });
+
+    test("HLTB: getRecommendedContractRange calibra profundidade e libera lore consolidada em modo econômico", () => {
+        expect(getRecommendedContractRange(52, true)).toMatchObject({ min: 10, max: 12 });
+        expect(getRecommendedContractRange(30, true)).toMatchObject({ min: 8, max: 10 });
+        expect(getRecommendedContractRange(15, true)).toMatchObject({ min: 6, max: 8 });
+        expect(getRecommendedContractRange(6, false)).toMatchObject({ min: 4, max: 5 });
+        expect(getRecommendedContractRange(null, true)).toMatchObject({ min: 6, max: 9 });
+        expect(getRecommendedContractRange(null, false)).toMatchObject({ min: 4, max: 5 });
+
+        const serviceSrc = readSrc("src/services/notice-board-service.ts");
+        expect(serviceSrc).not.toContain(
+            "Use apenas informações reais baseadas no contexto fornecido"
+        );
+        expect(serviceSrc).toContain("modo econômico");
+        expect(serviceSrc).toContain("conhecimento amplamente consolidado");
     });
 });
 
