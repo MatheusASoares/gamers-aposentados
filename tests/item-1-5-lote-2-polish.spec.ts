@@ -45,15 +45,19 @@ test.describe("Item 1.5 (Lote 2: 1.5.7–1.5.13) — Unitário & Estrutural", ()
       expect(routeSrc).toContain("status: 400");
     }
 
-    // 1.5.9: ActiveQuestHero e SideQuestBar sincronizam percentage via useEffect
+    // 1.5.9 / B1: ActiveQuestHero e SideQuestBar delegam para QuestHeroCard,
+    // que deriva percentage de progress?.progress_percentage e reseta via key={game.id} sem eslint-disable
     for (const comp of [
       "src/components/dashboard/ActiveQuestHero.tsx",
       "src/components/dashboard/SideQuestBar.tsx",
     ]) {
       const compSrc = readSrc(comp);
-      expect(compSrc).toContain("useEffect");
-      expect(compSrc).toContain("setPercentage(progress?.progress_percentage || 0)");
+      expect(compSrc).toContain("QuestHeroCard");
     }
+    const heroCardSrc = readSrc("src/components/dashboard/QuestHeroCard.tsx");
+    expect(heroCardSrc).toContain("key={game.id}");
+    expect(heroCardSrc).toContain("progress?.progress_percentage || 0");
+    expect(heroCardSrc).not.toContain("eslint-disable");
 
     // 1.5.10: GuildSettingsModal envia description: description.trim() sem || undefined
     const modalSrc = readSrc("src/components/guild/GuildSettingsModal.tsx");

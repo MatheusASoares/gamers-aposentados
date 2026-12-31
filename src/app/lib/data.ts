@@ -1,7 +1,18 @@
 import { prisma } from "@/lib/prisma";
+import { auth } from "@/auth";
 
-export async function getReviews() {
+const DEFAULT_REVIEWS_LIMIT = 100;
+const MAX_REVIEWS_LIMIT = 200;
+
+export async function getReviews(limit: number = DEFAULT_REVIEWS_LIMIT) {
     try {
+        const session = await auth();
+        if (!session?.user?.id) return [];
+
+        const parsedLimit = Number.isFinite(limit) ? Math.trunc(limit) : DEFAULT_REVIEWS_LIMIT;
+        const safeLimit = Math.min(Math.max(1, parsedLimit), MAX_REVIEWS_LIMIT);
+
+        // [BY DESIGN]: community-wide reviews for diverse opinions across guilds (requires auth + bounded take).
         const reviews = await prisma.review.findMany({
             include: {
                 user: {
@@ -23,6 +34,7 @@ export async function getReviews() {
             orderBy: {
                 created_at: "desc",
             },
+            take: safeLimit,
         });
         return reviews;
     } catch (error) {
@@ -30,8 +42,6 @@ export async function getReviews() {
         throw new Error("Failed to fetch reviews.");
     }
 }
-
-import { auth } from "@/auth";
 
 export async function getGamesForReview() {
     try {

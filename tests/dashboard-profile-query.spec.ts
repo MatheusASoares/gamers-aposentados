@@ -2,8 +2,8 @@ import { test, expect } from "@playwright/test";
 import { prisma } from "../src/lib/prisma";
 import bcrypt from "bcryptjs";
 
-test.describe("Dashboard: Single-Query User Profile & Gamification Consolidation (Audit 3.4)", () => {
-    test("prisma.user.findUnique consolidates equipped_frame and equipped_banner in a single round-trip", async () => {
+test.describe("Dashboard: Single-Query User Profile & Gamification Consolidation (Audit 3.4 / M1)", () => {
+    test("prisma.user.findUnique consolidates equipped_frame and equipped_banner with lean game select", async () => {
         const timestamp = Date.now();
         const testEmail = `dash_profile_${timestamp}@test.com`;
 
@@ -21,7 +21,7 @@ test.describe("Dashboard: Single-Query User Profile & Gamification Consolidation
         });
 
         try {
-            // Test the single consolidated query exactly as written in page.tsx
+            // Test the single consolidated lean query matching src/app/(main)/page.tsx (M1)
             const profile = await prisma.user.findUnique({
                 where: { id: user.id },
                 select: {
@@ -36,7 +36,15 @@ test.describe("Dashboard: Single-Query User Profile & Gamification Consolidation
                     gameProgress: {
                         where: { status: "COMPLETED" },
                         orderBy: { updated_at: "desc" },
-                        include: { game: true },
+                        select: {
+                            is_platinum: true,
+                            game: {
+                                select: {
+                                    title: true,
+                                    cover_url: true,
+                                },
+                            },
+                        },
                     },
                 },
             });
@@ -73,16 +81,17 @@ test.describe("Dashboard: Single-Query User Profile & Gamification Consolidation
         });
 
         try {
-            // Log in
-            await page.goto("/login", { waitUntil: "load" });
-            await page.getByLabel("Email").fill(testEmail);
-            await page.getByLabel("Password").fill(testPassword);
-            await page.getByRole("button", { name: "Log in" }).click();
+            // Log in using PT-BR login form controls
+            await page.goto("/login", { waitUntil: "networkidle" });
+            await page.locator("#email").fill(testEmail);
+            await page.locator("#password").fill(testPassword);
+            await page.locator('button[type="submit"]').click();
 
-            // Should navigate to dashboard
-            await expect(page.locator("body")).toContainText("Quest", { timeout: 15000 });
-            await expect(page.locator("body")).toContainText(`Master Player ${timestamp}`, { timeout: 10000 });
-            await expect(page.locator("body")).toContainText("Lenda dos Cartuchos", { timeout: 10000 });
+            // Wait for dashboard widget to render after App Router redirect
+            const widget = page.getByTestId("user-profile-widget");
+            await expect(widget).toBeVisible({ timeout: 20000 });
+            await expect(widget).toContainText(`Master Player ${timestamp}`);
+            await expect(widget).toContainText("Lenda dos Cartuchos");
         } finally {
             await prisma.user.delete({ where: { id: user.id } });
         }

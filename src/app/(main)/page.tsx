@@ -15,6 +15,7 @@ import { ActivePauseVotingToast } from "@/components/game/ActivePauseVotingToast
 import { GuildRadarWidget } from "@/components/dashboard/GuildRadarWidget";
 
 import { getActiveGuild, getGuildStats, getOtherGuildsRadar } from "@/app/lib/guild-actions";
+import { calculateLevelFromXP } from "@/app/lib/xp-engine";
 import {
     resolveProgressQuestType,
     buildProgressQuestTypeWhere,
@@ -27,11 +28,28 @@ const PUBLIC_USER_SELECT = {
     image: true,
 } as const;
 
+const QUEST_GAME_SELECT = {
+    id: true,
+    title: true,
+    cover_url: true,
+    hltb_time: true,
+    is_special_release: true,
+    nominator: { select: PUBLIC_USER_SELECT },
+} as const;
+
+const ACTIVITY_GAME_SELECT = {
+    id: true,
+    title: true,
+    cover_url: true,
+    quest_type: true,
+} as const;
+
 export default async function DashboardPage() {
     const session = await auth();
 
     const userId = session?.user?.id || "";
     const activeGuild = await getActiveGuild();
+    const isOnlyMainMode = activeGuild?.questMode === "ONLY_MAIN";
     const guildMemberIds = activeGuild ? activeGuild.members.map((m) => m.userId) : [];
     const activeMemberIdSet = new Set(
         activeGuild ? activeGuild.members.filter((m) => m.isActive).map((m) => m.userId) : [],
@@ -74,11 +92,15 @@ export default async function DashboardPage() {
                       winner_game_id: { not: null },
                   },
                   orderBy: { created_at: "desc" },
-                  include: { winner_game: { include: { nominator: { select: PUBLIC_USER_SELECT } } } },
+                  select: {
+                      winner_game_id: true,
+                      is_special: true,
+                      winner_game: { select: QUEST_GAME_SELECT },
+                  },
               })
             : Promise.resolve(null),
         // Active Side Quest (Strictly Guild Isolated)
-        activeGuild && activeGuild.questMode !== "ONLY_MAIN"
+        activeGuild && !isOnlyMainMode
             ? prisma.pool.findFirst({
                   where: {
                       guild_id: activeGuild.id,
@@ -86,11 +108,16 @@ export default async function DashboardPage() {
                       winner_game_id: { not: null },
                   },
                   orderBy: { created_at: "desc" },
-                  include: { winner_game: { include: { nominator: { select: PUBLIC_USER_SELECT } } } },
+                  select: {
+                      winner_game_id: true,
+                      is_special: true,
+                      winner_game: { select: QUEST_GAME_SELECT },
+                  },
               })
             : Promise.resolve(null),
-        // [BY DESIGN]: Random Reviews (ORDER BY RANDOM) seleciona 5 reviews aleatórias de todo o histórico da comunidade.
-        // O volume de dados é controlado (< centenas de linhas) com tempo de execução < 1ms, mantendo rotatividade histórica.
+        // [BY DESIGN]: Amostra pública global (aprovada na revisão da Fase 01).
+        // Reviews permanecem visíveis entre guildas para opiniões diversas sobre jogos concluídos,
+        // expondo apenas campos públicos mínimos. ORDER BY RANDOM() LIMIT 5 preservado (< centenas de linhas).
         prisma.$queryRaw<RawReview[]>`
             SELECT 
                 r.id, 
@@ -115,30 +142,54 @@ export default async function DashboardPage() {
                   },
                   orderBy: { created_at: "desc" },
                   take: 5,
-                  include: { winner_game: true },
+                  select: {
+                      created_at: true,
+                      type: true,
+                      is_special: true,
+                      winner_game: {
+                          select: {
+                              id: true,
+                              title: true,
+                              cover_url: true,
+                              is_special_release: true,
+                          },
+                      },
+                  },
               })
             : Promise.resolve([]),
         // Recent Reviews (Strictly Guild Members)
-        activeGuild && activeGuild.members.length > 0
+        guildMemberIds.length > 0
             ? prisma.review.findMany({
                   where: {
-                      user_id: { in: activeGuild.members.map((m) => m.userId) },
+                      user_id: { in: guildMemberIds },
                   },
                   orderBy: { updated_at: "desc" },
                   take: 5,
-                  include: { game: true, user: { select: PUBLIC_USER_SELECT } },
+                  select: {
+                      updated_at: true,
+                      rating: true,
+                      game: { select: ACTIVITY_GAME_SELECT },
+                      user: { select: PUBLIC_USER_SELECT },
+                  },
               })
             : Promise.resolve([]),
         // Recent Progress (Strictly Guild Members)
-        activeGuild && activeGuild.members.length > 0
+        guildMemberIds.length > 0
             ? prisma.gameProgress.findMany({
                   where: {
-                      user_id: { in: activeGuild.members.map((m) => m.userId) },
+                      user_id: { in: guildMemberIds },
                       status: { in: ["ACTIVE", "COMPLETED", "DROPPED"] },
                   },
                   orderBy: { updated_at: "desc" },
                   take: 10,
-                  include: { game: true, user: { select: PUBLIC_USER_SELECT } },
+                  select: {
+                      status: true,
+                      updated_at: true,
+                      progress_percentage: true,
+                      quest_type: true,
+                      game: { select: ACTIVITY_GAME_SELECT },
+                      user: { select: PUBLIC_USER_SELECT },
+                  },
               })
             : Promise.resolve([]),
         // Recent Nominations (Strictly Guild Members)
@@ -149,7 +200,14 @@ export default async function DashboardPage() {
                   },
                   orderBy: { created_at: "desc" },
                   take: 5,
-                  include: { nominator: { select: PUBLIC_USER_SELECT } },
+                  select: {
+                      id: true,
+                      title: true,
+                      cover_url: true,
+                      quest_type: true,
+                      created_at: true,
+                      nominator: { select: PUBLIC_USER_SELECT },
+                  },
               })
             : Promise.resolve([]),
         // Guild Members + Completed GameProgress (Consolidated single query for active & all-members leaderboards)
@@ -161,7 +219,6 @@ export default async function DashboardPage() {
                       name: true,
                       username: true,
                       image: true,
-                      level: true,
                       xp_points: true,
                       gameProgress: {
                           where: { status: "COMPLETED" },
@@ -192,11 +249,16 @@ export default async function DashboardPage() {
                       ...buildProgressQuestTypeWhere("MAIN_QUEST"),
                   },
                   orderBy: { updated_at: "desc" },
-                  include: { game: { include: { nominator: { select: PUBLIC_USER_SELECT } } } },
+                  select: {
+                      game_id: true,
+                      status: true,
+                      progress_percentage: true,
+                      game: { select: QUEST_GAME_SELECT },
+                  },
               })
             : Promise.resolve(null),
-        // User's active side quest (independent of pool query)
-        userId
+        // User's active side quest (skipped in ONLY_MAIN guild mode)
+        userId && !isOnlyMainMode
             ? prisma.gameProgress.findFirst({
                   where: {
                       user_id: userId,
@@ -204,7 +266,12 @@ export default async function DashboardPage() {
                       ...buildProgressQuestTypeWhere("SIDE_QUEST"),
                   },
                   orderBy: { updated_at: "desc" },
-                  include: { game: { include: { nominator: { select: PUBLIC_USER_SELECT } } } },
+                  select: {
+                      game_id: true,
+                      status: true,
+                      progress_percentage: true,
+                      game: { select: QUEST_GAME_SELECT },
+                  },
               })
             : Promise.resolve(null),
         // Logged-in user profile widget data
@@ -223,36 +290,74 @@ export default async function DashboardPage() {
                       gameProgress: {
                           where: { status: "COMPLETED" },
                           orderBy: { updated_at: "desc" },
-                          include: { game: true },
+                          select: {
+                              is_platinum: true,
+                              game: {
+                                  select: {
+                                      title: true,
+                                      cover_url: true,
+                                  },
+                              },
+                          },
                       },
                   },
               })
             : Promise.resolve(null),
     ]);
 
-    // --- Block 2: Dependent Fallback Fetching (Parallel) ---
-    // Fallback para o progresso do jogo do último sorteio apenas se não houver quest ACTIVE individual.
-    const [fallbackMainProgress, fallbackSideProgress] = await Promise.all([
-        !userActiveMainProgress && latestMainPool?.winner_game_id && userId
+    // --- Block 2: Dependent Guild Pool Progress Alignment (Parallel) ---
+    // Quando a guilda ativa possui um sorteio vigente, prioriza o progresso do usuário nesse jogo
+    // (evitando que uma quest ACTIVE de outra guilda sobreponha o sorteio da guilda selecionada).
+    const mainPoolWinnerId = latestMainPool?.winner_game_id ?? null;
+    const sidePoolWinnerId = !isOnlyMainMode ? (latestSidePool?.winner_game_id ?? null) : null;
+
+    const hasMatchingMainProgress =
+        Boolean(mainPoolWinnerId) && userActiveMainProgress?.game_id === mainPoolWinnerId;
+    const hasMatchingSideProgress =
+        Boolean(sidePoolWinnerId) && userActiveSideProgress?.game_id === sidePoolWinnerId;
+
+    const [guildMainPoolProgress, guildSidePoolProgress] = await Promise.all([
+        userId && mainPoolWinnerId && !hasMatchingMainProgress
             ? prisma.gameProgress.findUnique({
                   where: {
-                      user_id_game_id: { user_id: userId, game_id: latestMainPool.winner_game_id },
+                      user_id_game_id: { user_id: userId, game_id: mainPoolWinnerId },
                   },
-                  include: { game: { include: { nominator: { select: PUBLIC_USER_SELECT } } } },
+                  select: {
+                      game_id: true,
+                      status: true,
+                      progress_percentage: true,
+                      game: { select: QUEST_GAME_SELECT },
+                  },
               })
-            : null,
-        !userActiveSideProgress && latestSidePool?.winner_game_id && userId
+            : Promise.resolve(null),
+        userId && sidePoolWinnerId && !hasMatchingSideProgress
             ? prisma.gameProgress.findUnique({
                   where: {
-                      user_id_game_id: { user_id: userId, game_id: latestSidePool.winner_game_id },
+                      user_id_game_id: { user_id: userId, game_id: sidePoolWinnerId },
                   },
-                  include: { game: { include: { nominator: { select: PUBLIC_USER_SELECT } } } },
+                  select: {
+                      game_id: true,
+                      status: true,
+                      progress_percentage: true,
+                      game: { select: QUEST_GAME_SELECT },
+                  },
               })
-            : null,
+            : Promise.resolve(null),
     ]);
 
-    const mainQuestProgress = userActiveMainProgress || fallbackMainProgress;
-    const sideQuestProgress = userActiveSideProgress || fallbackSideProgress;
+    const mainQuestProgress = mainPoolWinnerId
+        ? hasMatchingMainProgress
+            ? userActiveMainProgress
+            : guildMainPoolProgress
+        : userActiveMainProgress;
+
+    const sideQuestProgress = isOnlyMainMode
+        ? null
+        : sidePoolWinnerId
+          ? hasMatchingSideProgress
+              ? userActiveSideProgress
+              : guildSidePoolProgress
+          : userActiveSideProgress;
 
     // Format raw random reviews for StatsGrid component
     const randomReviewsForStats = rawRandomReviews.map((r) => ({
@@ -382,7 +487,7 @@ export default async function DashboardPage() {
         ? {
               name: currentUserProfile.name,
               image: currentUserProfile.image,
-              level: currentUserProfile.level || 1,
+              level: calculateLevelFromXP(currentUserProfile.xp_points || 0).level,
               xpPoints: currentUserProfile.xp_points || 0,
               equippedTitle: currentUserProfile.equipped_title,
               equippedFrame: currentUserProfile.equipped_frame || null,
@@ -411,7 +516,7 @@ export default async function DashboardPage() {
             name: u.name || u.username || "Gamer",
             username: u.username,
             image: u.image,
-            level: u.level || 1,
+            level: calculateLevelFromXP(u.xp_points || 0).level,
             xp_points: u.xp_points || 0,
             goldMedals: gold,
             silverMedals: silver,
@@ -421,6 +526,8 @@ export default async function DashboardPage() {
 
     return (
         <div className="mx-auto w-full max-w-[1920px] space-y-6 px-2 py-3 sm:space-y-8 sm:px-6 sm:py-8 md:px-8 lg:px-12 lg:py-12">
+            <h1 className="sr-only">Central da Guilda — Gamers Aposentados</h1>
+
             {/* Active Pause Quorum Voting Banner */}
             <ActivePauseVotingBanner
                 proposals={pendingProposals}
@@ -453,13 +560,20 @@ export default async function DashboardPage() {
             )}
 
             {/* Row 1: Active Quests */}
-            <div className="grid grid-cols-1 gap-8 xl:grid-cols-2">
+            <div
+                className={
+                    isOnlyMainMode
+                        ? "grid grid-cols-1 gap-8"
+                        : "grid grid-cols-1 gap-8 xl:grid-cols-2"
+                }
+            >
                 <ActiveQuestHero
                     activePool={latestMainPool}
                     progress={mainQuestProgress}
-                    userName={session?.user?.name ?? "Comandante"}
                 />
-                <SideQuestBar activePool={latestSidePool} progress={sideQuestProgress} />
+                {!isOnlyMainMode && (
+                    <SideQuestBar activePool={latestSidePool} progress={sideQuestProgress} />
+                )}
             </div>
 
             {/* Multiverse: Guild Radar */}
