@@ -685,6 +685,38 @@ test.describe("M4 Audit Regressions — A1 & M1 (Progressão LIFO, Deadlock & Pe
         expect(coreSrc).toContain("NoticeBoardActionResult");
         expect(clientSrc).toContain("NoticeBoardActionResult");
     });
+
+    test("Turbopack: arquivos 'use server' não possuem bare export { ... } nem bare export type { ... }", () => {
+        const collectSourceFiles = (dir: string): string[] => {
+            const entries = fs.readdirSync(dir, { withFileTypes: true });
+            const files: string[] = [];
+            for (const entry of entries) {
+                const fullPath = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                    files.push(...collectSourceFiles(fullPath));
+                } else if (/\.(ts|tsx|js|jsx|mts|cts)$/.test(entry.name)) {
+                    files.push(fullPath);
+                }
+            }
+            return files;
+        };
+
+        const srcFiles = collectSourceFiles(path.join(process.cwd(), "src"));
+        const violations: string[] = [];
+
+        for (const filePath of srcFiles) {
+            const content = fs.readFileSync(filePath, "utf-8");
+            if (!/^\s*["']use server["'];?/m.test(content)) continue;
+
+            const relPath = path.relative(process.cwd(), filePath).replace(/\\/g, "/");
+            const bareExportRegex = /^\s*export\s+(?:type\s+)?\{[^}]*\}\s*;?\s*(?:\/\/.*)?$/gm;
+            for (const match of content.matchAll(bareExportRegex)) {
+                violations.push(`${relPath}: ${match[0].trim()}`);
+            }
+        }
+
+        expect(violations).toEqual([]);
+    });
 });
 
 test.describe("M4 Audit Regressions — UX01–UX04 (E2E em /board)", () => {

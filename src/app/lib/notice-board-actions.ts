@@ -10,7 +10,6 @@ import {
 } from "@/lib/guild-gamification-sync";
 import {
     completeContractForUser,
-    ensureUserContractProgress,
     uncompleteContractForUser,
 } from "@/services/notice-board-progression";
 import { getActiveGuild } from "@/app/lib/guild-actions";
@@ -25,9 +24,6 @@ import {
     parseContractProgressId,
     parseNoticeBoardGameId,
 } from "@/lib/notice-board-validation";
-
-export { ensureUserContractProgress };
-export type { NoticeBoardActionResult };
 
 export async function generateNoticeBoardAction(gameId: string): Promise<NoticeBoardActionResult> {
     const parsedGameId = parseNoticeBoardGameId(gameId);
